@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
@@ -73,6 +74,10 @@ class SyncEngine {
         await _pull(t);
       }
       error.value = _rejected.isEmpty ? null : 'Rejected: ${_rejected.join(', ')}';
+    } on SocketException {
+      // The network went away mid-sync: Android cuts a backgrounded app's network a few seconds after it leaves
+      // the screen, so a sync started on screen can lose it. Nothing is lost; dirty rows stay dirty and the next sync retries.
+      offline.value = true;
     } catch (e, st) {
       error.value = '$e';
       await errors?.record('sync', e, st);
@@ -90,6 +95,8 @@ class SyncEngine {
       var pushed = chunk;
       try {
         await _remote.upsert(name, [for (final r in chunk) _toRemote(table, r.data)]);
+      } on SocketException {
+        rethrow; // no network: the rows are fine, so do not retry and reject them one by one
       } catch (_) {
         // One bad row must not block the rest: retry singly, skip and report what still fails. It stays dirty.
         pushed = [];
@@ -97,6 +104,8 @@ class SyncEngine {
           try {
             await _remote.upsert(name, [_toRemote(table, r.data)]);
             pushed.add(r);
+          } on SocketException {
+            rethrow;
           } catch (e, st) {
             _rejected.add('$name ${r.data['id']}');
             await errors?.record('sync', e, st, {'table': name, 'id': r.data['id']});
