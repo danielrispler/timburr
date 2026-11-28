@@ -188,5 +188,22 @@ void main() {
       expect(summarizeRun(Track(steps: steps)).totalsOf(StepKind.rep)!.avgHr, isNull); // no HR column at all
       expect(summarizeRun(Track(time: [0, 60])).totals, isEmpty); // a plain Run has no Steps
     });
+
+    test('one row per Step in running order, with its label, average HR and the HR zone of that HR at the Max HR given', () {
+      final steps = [m(StepKind.warmup, 0, 100, 250), m(StepKind.rep, 100, 200, 400), m(StepKind.recovery, 200, 260, 150), m(StepKind.rep, 260, 360, 420), m(StepKind.cooldown, 360, 400, 100)];
+      // Max HR 200: zones are 100-119 Z1, 120-139 Z2, 140-159 Z3, 160-179 Z4, 180+ Z5.
+      final track = Track(time: [0, 50, 120, 180, 230, 300, 340], hr: [110, 130, 178, 182, 139, 160, null], steps: steps);
+      final r = summarizeRun(track, maxHr: 200).rows;
+      expect([for (final s in r) (s.label, s.kind, s.sec, s.meters, s.avgHr, s.hrZone)], [
+        ('Warm-up', StepKind.warmup, 100, 250.0, 120, 2),
+        ('Rep 1', StepKind.rep, 100, 400.0, 180, 5),
+        ('Recovery', StepKind.recovery, 60, 150.0, 139, 2),
+        ('Rep 2', StepKind.rep, 100, 420.0, 160, 4), // the null reading is left out
+        ('Cool-down', StepKind.cooldown, 40, 100.0, null, null), // no HR readings: no HR and no zone, not zone 1
+      ]);
+      expect(r[1].paceSecPerKm, 250); // 100 s over 0.4 km
+      expect(summarizeRun(track).rows[1].hrZone, isNull); // no Max HR given: no zones
+      expect(summarizeRun(Track(time: [0, 60])).rows, isEmpty);
+    });
   });
 }

@@ -3,6 +3,7 @@ library;
 
 import 'dart:math';
 
+import 'hr_zones.dart';
 import 'intervals.dart';
 import 'run_analysis.dart';
 import 'track.dart';
@@ -121,12 +122,34 @@ class KindTotals {
   final int? fastestNumber;
 }
 
-/// What the Run page summary shows, built by [summarizeRun]. Later fields (rows, Rounds, bars, splits…) are added here beside [totals].
+/// One Step as the Steps table shows it: its label ("Rep 3"), its time, distance and pace, its average HR and that HR's zone.
+class StepRow {
+  const StepRow(this.step, {required this.label, this.avgHr, this.hrZone});
+
+  final StepMark step;
+  final String label;
+
+  /// Null when no HR reading falls inside the Step.
+  final int? avgHr;
+
+  /// The HR zone, 1 to 5, of [avgHr] at the Max HR in force; null without [avgHr] or without a Max HR.
+  final int? hrZone;
+
+  StepKind get kind => step.kind;
+  int get sec => step.sec;
+  double get meters => step.meters;
+  double? get paceSecPerKm => step.paceSecPerKm;
+}
+
+/// What the Run page summary shows, built by [summarizeRun]. Later fields (Rounds, bars, splits…) are added here beside [totals].
 class RunSummary {
-  const RunSummary({required this.totals});
+  const RunSummary({required this.totals, required this.rows});
 
   /// One entry per Step kind the Run has, in the order Reps, Recovery, Warm-up, Cool-down; empty without Steps.
   final List<KindTotals> totals;
+
+  /// One row per Step, in running order; empty without Steps.
+  final List<StepRow> rows;
 
   KindTotals? totalsOf(StepKind kind) => totals.where((t) => t.kind == kind).firstOrNull;
 }
@@ -134,8 +157,8 @@ class RunSummary {
 /// The order the totals are shown in: the hard part first.
 const _totalsOrder = [StepKind.rep, StepKind.recovery, StepKind.warmup, StepKind.cooldown];
 
-/// The Run page summary of a Run with [track] (its points and its Steps as run).
-RunSummary summarizeRun(Track track) {
+/// The Run page summary of a Run with [track] (its points and its Steps as run). [maxHr]: the Max HR in force, for each Step's HR zone.
+RunSummary summarizeRun(Track track, {int? maxHr}) {
   final steps = track.steps ?? const <StepMark>[];
   final time = track.time, hr = track.hr;
   KindTotals? totals(StepKind kind) {
@@ -170,5 +193,11 @@ RunSummary summarizeRun(Track track) {
         fastestNumber: fastestNumber);
   }
 
-  return RunSummary(totals: [for (final k in _totalsOrder) ?totals(k)]);
+  var rep = 0;
+  final rows = [
+    for (final s in steps)
+      if (stepAvgHr(track, s) case final hr)
+        StepRow(s, label: stepLabel(s.kind, rep: s.kind == StepKind.rep ? ++rep : null), avgHr: hr, hrZone: hr == null || maxHr == null ? null : zoneOf(hr, maxHr)),
+  ];
+  return RunSummary(totals: [for (final k in _totalsOrder) ?totals(k)], rows: rows);
 }
