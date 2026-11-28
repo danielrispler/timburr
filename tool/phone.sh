@@ -19,12 +19,12 @@ check_config() {
   fi
   echo "ok: Supabase project host found in the APK ($hits hits)"
 
-  # Without the Mapbox public token the Replay screen only says its map can't load. Never ship an sk. secret token.
+  # Without the Mapbox public token the Replay screen only says its map can't load, so that is a warning. Never ship an sk. secret token.
   local token
   token="$(python3 -I -c 'import json; print(json.load(open(".env.json")).get("MAPBOX_PUBLIC_TOKEN", ""))')"
   case "$token" in
     pk.*) ;;
-    "") echo "FAIL: .env.json has no MAPBOX_PUBLIC_TOKEN; the Replay map would not load." >&2; return 1 ;;
+    "") echo "WARN: .env.json has no MAPBOX_PUBLIC_TOKEN; the Replay screen will say its map can't load." >&2; return 0 ;;
     *) echo "FAIL: MAPBOX_PUBLIC_TOKEN in .env.json is not a public pk. token." >&2; return 1 ;;
   esac
   hits="$(unzip -p "$APK" lib/arm64-v8a/libapp.so | LC_ALL=C grep -a -c -F "$token" || true)"

@@ -137,16 +137,16 @@ class _RunBodyState extends State<_RunBody> {
     final metric = metrics.contains(_metric) ? _metric : metrics.firstOrNull;
     final at = c.startedAt.toLocal();
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-      if (t != null && _positions(t).length >= 2)
+      if (t != null && trackPositions(t).length >= 2)
         Stack(children: [
-          RunMap(_positions(t)),
+          RunMap(trackPositions(t)),
           Positioned(
             top: 8,
             right: 8,
             child: FilledButton.tonalIcon(
               icon: const Icon(Icons.threed_rotation),
               label: const Text('Replay'),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReplayScreen(track: t, route: _positions(t)))),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReplayScreen(track: t, repSpansKm: summary!.repSpansKm))),
             ),
           ),
         ]),
@@ -256,12 +256,6 @@ class _SplitBar extends StatelessWidget {
           child: Container(height: 8, decoration: BoxDecoration(color: zone == null ? Theme.of(context).colorScheme.primary : paceZoneColors[zone! - 1], borderRadius: BorderRadius.circular(4))),
         ),
       );
-}
-
-List<LatLng> _positions(Track t) {
-  final lat = t.lat, lon = t.lon;
-  if (lat == null || lon == null) return const [];
-  return [for (var i = 0; i < lat.length && i < lon.length; i++) if (lat[i] != null && lon[i] != null) LatLng(lat[i]!, lon[i]!)];
 }
 
 class _Stat extends StatelessWidget {
