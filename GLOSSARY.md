@@ -58,6 +58,9 @@ _Avoid_: active time
 
 **Walking time**: the part of a Run's Moving time spent slower than about 7 km/h, so stops are never walking. Worked out from GPS speed, so it is an approximation, not Garmin's run/walk detection. It is a number on a Run, not Run/walk.
 
+**Grade-adjusted pace**: the pace a Run would have had on flat ground for the same effort, from the climbs and drops of its smoothed altitude and the energy cost of running at each grade (Minetti et al. 2002). Uphill it is faster than the pace, downhill slower. A Run without altitude has none.
+_Avoid_: GAP (except as the Run page's short label), effort pace
+
 **Elapsed time**: the clock time from a Run's start to its end, pauses included.
 
 **Best effort**: the fastest time for a standard distance (400 m, 1 km, 1 mile, 5 km, 10 km, half marathon) within any part of one Run.

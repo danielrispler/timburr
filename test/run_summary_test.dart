@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timburr/data/grade_adjusted.dart';
 import 'package:timburr/data/intervals.dart';
+import 'package:timburr/data/run_analysis.dart';
 import 'package:timburr/data/run_summary.dart';
 import 'package:timburr/data/track.dart';
 
@@ -436,6 +438,46 @@ void main() {
       final t = Track(time: [0, 300, 540, 690], distance: [0, 1000, 2000, 2500]);
       final s = summarizeRun(t);
       expect([for (final x in s.splits) s.splitBar(x)], [closeTo(0.8, 1e-9), 1.0, closeTo(0.8, 1e-9)]);
+    });
+  });
+
+  group('grade-adjusted pace', () {
+    // 1000 s at 3 m/s on a steady [grade] (rise over run).
+    Track hill(double grade) {
+      final t = steady(1000);
+      return Track(time: t.time, distance: t.distance, altitude: [for (final d in t.distance!) 20 + d! * grade]);
+    }
+
+    test('on a flat track it equals the pace', () {
+      expect(summarizeRun(hill(0)).gradeAdjustedPaceSecPerKm(300), closeTo(300, 1e-6));
+    });
+
+    test('uphill it is faster than the pace and downhill slower, by Minetti\'s energy cost of the grade', () {
+      // Minetti et al. 2002: 3.6 J/kg/m on the flat, 5.968 at +10%, 2.152 at -10%; 5:00 /km is worth 300 * 3.6 / cost.
+      expect(summarizeRun(hill(0.1)).gradeAdjustedPaceSecPerKm(300), closeTo(181.0, 0.5));
+      expect(summarizeRun(hill(-0.1)).gradeAdjustedPaceSecPerKm(300), closeTo(501.9, 0.5));
+    });
+
+    test('a track without altitude has none', () {
+      expect(summarizeRun(steady(1000)).gradeAdjustedPaceSecPerKm(300), isNull);
+      expect(gradeAdjustedPaceSeries(steady(1000)), isEmpty);
+    });
+
+    test('the pace chart series follows the pace on the flat and is faster where the track climbs', () {
+      // Flat for 1500 m, then 10% up.
+      final t = steady(1000);
+      final climb = Track(time: t.time, distance: t.distance, altitude: [for (final d in t.distance!) d! <= 1500 ? 20 : 20 + (d - 1500) * 0.1]);
+      final gap = gradeAdjustedPaceSeries(climb), pace = chartSeries(climb, RunMetric.pace);
+      expect([for (final p in gap) p.$1], [for (final p in pace) p.$1]);
+      final (flatKm, flatGap) = gap.firstWhere((p) => p.$1 >= 1.0);
+      expect(flatGap, closeTo(333.3, 0.5), reason: 'at $flatKm km');
+      expect(gap.firstWhere((p) => p.$1 >= 2.8).$2, closeTo(333.3 * 3.6 / 5.968, 0.5)); // the 100 m before it all at +10%
+    });
+
+    test('on the 27 Nov run, which starts and ends at about the same height, it is within 5 s/km of the pace', () {
+      // Garmin showed 6:19 against a 6:22 pace for the same session on a partner's watch.
+      final gap = summarizeRun(nov27()).gradeAdjustedPaceSecPerKm(377)!;
+      expect(gap, closeTo(377, 5));
     });
   });
 

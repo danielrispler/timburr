@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'dart:io';
 
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -48,6 +49,19 @@ void main() {
     await tester.pump();
     await tester.pump();
   }
+
+  testWidgets('a Run with altitude shows its grade-adjusted pace and a second line on the pace chart; one without shows neither', (tester) async {
+    int lines() => tester.widget<LineChart>(find.byType(LineChart)).data.lineBarsData.length;
+    await show(tester, gps: true, alt: true);
+    expect(find.text('GAP'), findsOneWidget);
+    expect(find.text('5:27 /km'), findsOneWidget); // a 5:33 pace: 3.3 m up per km is worth about 6 s/km (Minetti et al. 2002)
+    expect(lines(), 2);
+    await close(tester);
+    await show(tester, gps: true);
+    expect(find.text('GAP'), findsNothing);
+    expect(lines(), 1);
+    await close(tester);
+  });
 
   testWidgets('a Run with a route shows the map, its credit, stats and splits', (tester) async {
     await show(tester, gps: true);
