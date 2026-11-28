@@ -169,9 +169,9 @@ String runTitle(DateTime start, {bool interval = false}) {
 
 /// One lap of a Run: the stretch between two Lap presses (the first starts at the start, the last runs to the end of the track).
 class Lap {
-  Lap(this.index, this.durationSec, this.distanceM);
+  Lap(this.index, this.durationSec, this.distanceM, {required this.startSec});
   final int index; // 1 for the first
-  final int durationSec;
+  final int startSec, durationSec; // startSec: seconds from the start, as the track counts them
   final double? distanceM; // null when the track has no distance
 
   double? get paceSecPerKm => distanceM == null || distanceM! < 10 ? null : durationSec / (distanceM! / 1000);
@@ -201,7 +201,7 @@ List<Lap> lapsOf(Track track) {
   final bounds = [time[idx.first]!, ...marks, time[idx.last]!];
   return [
     for (var k = 0; k + 1 < bounds.length; k++)
-      if (bounds[k + 1] > bounds[k]) Lap(k + 1, bounds[k + 1] - bounds[k], distAt(bounds[k + 1]) - distAt(bounds[k])),
+      if (bounds[k + 1] > bounds[k]) Lap(k + 1, bounds[k + 1] - bounds[k], distAt(bounds[k + 1]) - distAt(bounds[k]), startSec: bounds[k]),
   ];
 }
 
@@ -212,7 +212,7 @@ List<Lap> _timeOnlyLaps(Track track, List<int> marks) {
   final bounds = [time.first, ...marks, time.last];
   return [
     for (var k = 0; k + 1 < bounds.length; k++)
-      if (bounds[k + 1] > bounds[k]) Lap(k + 1, bounds[k + 1] - bounds[k], null),
+      if (bounds[k + 1] > bounds[k]) Lap(k + 1, bounds[k + 1] - bounds[k], null, startSec: bounds[k]),
   ];
 }
 

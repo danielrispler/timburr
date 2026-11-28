@@ -228,5 +228,32 @@ void main() {
         if (i > 0) expect(spans[i].$1, greaterThan(spans[i - 1].$2)); // a recovery between every two reps
       }
     });
+
+    test('bars: one per Step in running order, each starting where its Step starts and as long as it lasted, with its pace and kind', () {
+      final steps = [m(StepKind.warmup, 0, 300, 900), m(StepKind.rep, 300, 420, 480), const StepMark(StepKind.recovery, 420, 520, 60, 150), m(StepKind.rep, 520, 580, 0)];
+      final bars = summarizeRun(Track(time: [0, 350, 450], hr: [120, 170, 140], steps: steps)).bars;
+      expect([for (final b in bars) (b.startSec, b.sec, b.paceSecPerKm?.round(), b.kind, b.label, b.avgHr)], [
+        (0, 300, 333, StepKind.warmup, 'Warm-up', 120),
+        (300, 120, 250, StepKind.rep, 'Rep 1', 170),
+        (420, 100, 400, StepKind.recovery, 'Recovery', 140), // 40 s paused inside: the bar spans the clock, so the bars tile the run
+        (520, 60, null, StepKind.rep, 'Rep 2', null), // no distance: no pace
+      ]);
+      expect(summarizeRun(Track(time: [0, 60])).bars, isEmpty); // a plain Run without Laps has no bars
+    });
+
+    test('bars of a Run with Laps: one per Lap, from the first point to each Lap mark and on to the end, with no kind', () {
+      final track = Track(time: [10, 110, 210, 310], distance: [0, 300, 900, 1200], hr: [140, 150, 170, 160], laps: [110, 250]);
+      final bars = summarizeRun(track).bars;
+      expect([for (final b in bars) (b.startSec, b.sec, b.kind, b.label, b.avgHr)], [(10, 100, null, 'Lap 1', 140), (110, 140, null, 'Lap 2', 160), (250, 60, null, 'Lap 3', null)]);
+      expect(bars[1].paceSecPerKm, closeTo(140 / 0.72, 0.01)); // 300 m to 1020 m
+      final withSteps = Track(time: track.time, distance: track.distance, laps: track.laps, steps: [m(StepKind.rep, 10, 310, 1200)]);
+      expect(summarizeRun(withSteps).bars.single.label, 'Rep 1'); // an Interval run's bars are its Steps
+    });
+
+    test("a bar's header: its label, pace and HR, leaving out what it has not", () {
+      final bars = summarizeRun(Track(time: [0, 50, 150], hr: [172, 172, null], steps: [m(StepKind.rep, 0, 120, 434.8), m(StepKind.recovery, 120, 180, 0)])).bars;
+      expect(bars[0].header, 'Rep 1 · 4:36 /km · 172 bpm');
+      expect(bars[1].header, 'Recovery');
+    });
   });
 }

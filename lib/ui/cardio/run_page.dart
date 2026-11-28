@@ -25,6 +25,7 @@ import 'activity_timer.dart';
 import 'max_hr.dart';
 import 'cardio_form.dart';
 import 'run_efforts.dart';
+import 'steps_chart.dart';
 
 /// Opens the Run page for [id] on the nearest navigator, so a tab keeps its bottom bar and its own stack. The one way to open a Run: History and the Runs view both call it.
 void openRun(BuildContext context, CardioStore store, String id) =>
@@ -97,6 +98,13 @@ class _RunBody extends StatefulWidget {
 
 class _RunBodyState extends State<_RunBody> {
   RunMetric _metric = RunMetric.pace;
+  final _selected = ValueNotifier<int?>(null); // the Steps chart's tapped bar, highlighted in the Steps table or the Laps
+
+  @override
+  void dispose() {
+    _selected.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -105,6 +113,8 @@ class _RunBodyState extends State<_RunBody> {
     final pace = paceSecPerKm(c.distanceKm, c.durationSec);
     final splits = t == null ? const <KmSplit>[] : splitsPerKm(t);
     final laps = t == null ? const <Lap>[] : lapsOf(t);
+    final summary = t == null ? null : summarizeRun(t);
+    final chart = summary == null || summary.bars.isEmpty ? null : StepsChart(summary.bars, selected: _selected);
     final metrics = [if (t != null) for (final m in RunMetric.values) if (chartSeries(t, m).length >= 2) m];
     final metric = metrics.contains(_metric) ? _metric : metrics.firstOrNull;
     final at = c.startedAt.toLocal();
@@ -148,7 +158,7 @@ class _RunBodyState extends State<_RunBody> {
             onSelectionChanged: (s) => setState(() => _metric = s.single),
           ),
         ),
-        _MetricChart(chartSeries(t!, metric), metric, repSpansKm: metric == RunMetric.pace ? summarizeRun(t).repSpansKm : const []),
+        _MetricChart(chartSeries(t!, metric), metric, repSpansKm: metric == RunMetric.pace ? summary!.repSpansKm : const []),
       ],
       ZoneBar(track: t, settings: widget.settings),
       if (splits.isNotEmpty) TileGroup(title: 'Splits', children: [
@@ -160,7 +170,8 @@ class _RunBodyState extends State<_RunBody> {
             trailing: Text(s.avgHr == null ? '' : '${s.avgHr} bpm'),
           ),
       ]),
-      if (t != null && c.type == 'interval') StepsSection(store: widget.store, run: c, track: t),
+      if (chart != null && summary!.rows.isNotEmpty) chart,
+      if (t != null && c.type == 'interval') StepsSection(store: widget.store, run: c, track: t, selected: _selected),
       if (t != null && canApplyPlanTo(t, applied: c.editedFields.contains('interval_plan')))
         TileGroup(children: [
           ListTile(
@@ -170,15 +181,17 @@ class _RunBodyState extends State<_RunBody> {
             onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ApplyPlanPage(store: widget.store, runId: c.id, track: t))),
           ),
         ]),
-      if (laps.isNotEmpty) TileGroup(title: 'Laps', children: [
-        for (final l in laps)
+      if (chart != null && summary!.rows.isEmpty) chart, // a Run with Laps: the bars are its Laps
+      if (laps.isNotEmpty) ValueListenableBuilder(valueListenable: _selected, builder: (context, sel, _) => TileGroup(title: 'Laps', children: [
+        for (final (i, l) in laps.indexed)
           ListTile(
             dense: true,
+            selected: summary!.rows.isEmpty && i == sel,
             leading: SizedBox(width: 56, child: Text('Lap ${l.index}')),
             title: Text(l.distanceM == null ? formatDuration(l.durationSec) : '${formatDuration(l.durationSec)} · ${(l.distanceM! / 1000).toStringAsFixed(2)} km'),
             trailing: Text(l.paceSecPerKm == null ? '' : '${formatPace(l.paceSecPerKm!)} /km'),
           ),
-      ]),
+      ])),
       ShoePicker(store: widget.store, run: c),
       RunBestEfforts(store: widget.store, runId: c.id),
       MatchedRouteTile(store: widget.store, runId: c.id),

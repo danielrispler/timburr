@@ -3,6 +3,7 @@ library;
 
 import 'dart:math';
 
+import 'cardio.dart' show formatPace;
 import 'hr_zones.dart';
 import 'intervals.dart';
 import 'run_analysis.dart';
@@ -146,9 +147,33 @@ class StepRow {
   double? get paceSecPerKm => step.paceSecPerKm;
 }
 
+/// One bar of the Steps chart: a Step (or a Lap of a Run with Laps) as wide as it lasted and as tall as its pace.
+class StepBar {
+  const StepBar({required this.startSec, required this.sec, required this.label, this.kind, this.paceSecPerKm, this.avgHr});
+
+  /// Where it starts and how long it lasted on the run's clock (pauses included, so the bars tile the run), in seconds.
+  final int startSec, sec;
+
+  /// "Rep 3", "Recovery", "Lap 2".
+  final String label;
+
+  /// Null for a Lap.
+  final StepKind? kind;
+
+  /// Null without distance: drawn as a low bar.
+  final double? paceSecPerKm;
+  final int? avgHr;
+
+  /// "Rep 3 · 4:36 /km · 172 bpm", leaving out the pace or HR it has not.
+  String get header => [label, if (paceSecPerKm != null) '${formatPace(paceSecPerKm!)} /km', if (avgHr != null) '$avgHr bpm'].join(' · ');
+}
+
 /// What the Run page summary shows, built by [summarizeRun]. Later fields (Rounds, bars, splits…) are added here beside [totals].
 class RunSummary {
-  const RunSummary({required this.totals, required this.rows, required this.repSpansKm});
+  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.bars});
+
+  /// The Steps chart: one bar per row, or per Lap on a Run with Laps and no Steps; empty with neither. On an Interval run, bar i is row i.
+  final List<StepBar> bars;
 
   /// One entry per Step kind the Run has, in the order Reps, Recovery, Warm-up, Cool-down; empty without Steps.
   final List<KindTotals> totals;
@@ -208,8 +233,21 @@ RunSummary summarizeRun(Track track, {int? maxHr}) {
       if (stepAvgHr(track, s) case final hr)
         StepRow(s, label: stepLabel(s.kind, rep: s.kind == StepKind.rep ? ++rep : null), avgHr: hr, hrZone: hr == null || maxHr == null ? null : zoneOf(hr, maxHr)),
   ];
-  return RunSummary(totals: [for (final k in _totalsOrder) ?totals(k)], rows: rows, repSpansKm: _repSpansKm(track, steps));
+  return RunSummary(totals: [for (final k in _totalsOrder) ?totals(k)], rows: rows, repSpansKm: _repSpansKm(track, steps), bars: rows.isEmpty ? _lapBars(track) : [
+    for (final r in rows) StepBar(startSec: r.step.startSec, sec: r.step.endSec - r.step.startSec, label: r.label, kind: r.kind, paceSecPerKm: r.paceSecPerKm, avgHr: r.avgHr),
+  ]);
 }
+
+/// The Steps chart of a Run with Laps: one bar per Lap.
+List<StepBar> _lapBars(Track track) => [
+      for (final l in lapsOf(track))
+        StepBar(
+            startSec: l.startSec,
+            sec: l.durationSec,
+            label: 'Lap ${l.index}',
+            paceSecPerKm: l.paceSecPerKm,
+            avgHr: stepAvgHr(track, StepMark(StepKind.rep, l.startSec, l.startSec + l.durationSec, l.durationSec, l.distanceM ?? 0))),
+    ];
 
 /// [steps]' reps as (start, end) km on [track]'s distance, the axis [chartSeries] draws on.
 List<(double, double)> _repSpansKm(Track track, List<StepMark> steps) {
