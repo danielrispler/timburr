@@ -10,12 +10,12 @@ class ReplayFrame {
   final double distanceM; // along the Run, the distance column's axis
   final double runSec; // seconds from the Run's start
   final double lineProgress; // 0..1 of the route line's length, for its trim
-  final double headingDeg; // the way the run goes here, clockwise from north (a Mapbox bearing), smoothed over [headingWindowM]
+  final double headingDeg; // the way the run goes here, clockwise from north (a Mapbox bearing), smoothed over [minHeadingWindowM] or [headingWindowShare] of the route each side
   final double? altitudeM; // smoothed, as the elevation chart draws it; null without altitude
   final double? paceSecPerKm; // over the last [replayPaceM]; null in the first [replayPaceM]
 }
 
-/// The live pace is measured over this many meters behind the marker, as the pace chart is.
+/// The live pace is measured over this many meters behind the marker on the Moving time clock (the pace chart also uses 100 m, on raw time).
 const replayPaceM = 100.0;
 
 /// The heading is the direction from this far behind the marker to this far ahead of it, so GPS jitter averages out and a sharp turn is
@@ -126,10 +126,10 @@ const replayLengthSec = 30.0;
 /// The replay fraction [sec] seconds after [fraction] at [speed]x: it stops at the end.
 double advanceReplay(double fraction, double sec, {double speed = 1}) => min(1.0, fraction + sec * speed / replayLengthSec);
 
-/// The point [meters] from [p] (lat, lon) along [bearing] degrees, on a sphere of [haversineM]'s radius.
+/// The point [meters] from [p] (lat, lon) along [bearing] degrees, on a sphere of [earthRadiusM].
 (double, double) offsetBy((double, double) p, double bearing, double meters) {
   double rad(double d) => d * pi / 180;
-  final lat1 = rad(p.$1), lon1 = rad(p.$2), b = rad(bearing), r = meters / 6371000;
+  final lat1 = rad(p.$1), lon1 = rad(p.$2), b = rad(bearing), r = meters / earthRadiusM;
   final lat2 = asin(sin(lat1) * cos(r) + cos(lat1) * sin(r) * cos(b));
   final lon2 = lon1 + atan2(sin(b) * sin(r) * cos(lat1), cos(r) - sin(lat1) * sin(lat2));
   return (lat2 * 180 / pi, lon2 * 180 / pi);

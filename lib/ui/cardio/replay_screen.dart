@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:latlong2/latlong.dart';
 // Prefixed: Mapbox exports turf's Point and Position, which clash with the app's names.
@@ -10,7 +11,6 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mb;
 import '../../config.dart';
 import '../../data/cardio.dart';
 import '../../data/replay.dart';
-import '../../data/run_summary.dart' show summarizeRun;
 import '../../data/track.dart';
 
 /// The Replay: a Run's route on Mapbox satellite imagery over 3D terrain, played back by a marker the camera follows from behind and
@@ -18,10 +18,10 @@ import '../../data/track.dart';
 /// The only Mapbox map in the app; every other map stays on OpenStreetMap. Without a token, offline,
 /// or with the token refused, it says the map can't load instead of showing a blank screen.
 class ReplayScreen extends StatefulWidget {
-  const ReplayScreen({super.key, required this.track, required this.route});
+  const ReplayScreen({super.key, required this.track, this.repSpansKm = const []});
 
-  final Track track; // for the replay timeline
-  final List<LatLng> route; // the track's positions, at least two; drawn as is when the track has no times to play by
+  final Track track; // with at least two positions
+  final List<(double, double)> repSpansKm; // an Interval run's reps, as the Run page summary has them
 
   @override
   State<ReplayScreen> createState() => _ReplayScreenState();
@@ -40,6 +40,7 @@ class _ReplayScreenState extends State<ReplayScreen> with SingleTickerProviderSt
   int _attempt = 0; // bumped by Try again to build a fresh map
 
   late final Replay? _replay = Replay.of(widget.track); // null when the track has no times to play by: the route is then only shown
+  late final List<LatLng> _route = trackPositions(widget.track);
   late final Ticker _ticker;
   Duration? _lastTick;
   double _fraction = 0, _speed = 1;
@@ -67,13 +68,13 @@ class _ReplayScreenState extends State<ReplayScreen> with SingleTickerProviderSt
     await map.addStyleSource(_terrainSource, jsonEncode({'type': 'raster-dem', 'url': 'mapbox://mapbox.mapbox-terrain-dem-v1', 'tileSize': 514}));
     await map.setStyleTerrain(jsonEncode({'source': _terrainSource, 'exaggeration': 1.5}));
     final replay = _replay;
-    final route = replay == null ? widget.route : [for (final (lat, lon) in replay.route) LatLng(lat, lon)];
+    final route = replay == null ? _route : [for (final (lat, lon) in replay.route) LatLng(lat, lon)];
     await map.addSource(mb.GeoJsonSource(id: _routeSource, data: jsonEncode(_lineGeoJson([route])), lineMetrics: true));
     if (replay != null) {
       // The whole route faintly, the reps over it, then the route run so far in orange, trimmed at the marker each frame.
       await map.addLayer(mb.LineLayer(
           id: _aheadLayer, sourceId: _routeSource, lineColor: Colors.white.toARGB32(), lineOpacity: 0.6, lineWidth: 3, lineCap: mb.LineCap.ROUND, lineJoin: mb.LineJoin.ROUND));
-      final reps = replay.paths(summarizeRun(widget.track).repSpansKm);
+      final reps = replay.paths(widget.repSpansKm);
       if (reps.isNotEmpty) {
         await map.addSource(mb.GeoJsonSource(id: _repSource, data: jsonEncode(_lineGeoJson([for (final r in reps) [for (final (lat, lon) in r) LatLng(lat, lon)]]))));
         await map.addLayer(mb.LineLayer(id: _repLayer, sourceId: _repSource, lineColor: _repColor.toARGB32(), lineWidth: 7, lineCap: mb.LineCap.ROUND, lineJoin: mb.LineJoin.ROUND));
@@ -84,7 +85,7 @@ class _ReplayScreenState extends State<ReplayScreen> with SingleTickerProviderSt
         lineTrimOffset: replay == null ? null : [0.0, 1.0]));
     if (replay == null) {
       final camera = await map.cameraForCoordinatesPadding(
-          [for (final p in widget.route) _point(p)], mb.CameraOptions(pitch: _pitch, bearing: 0), mb.MbxEdgeInsets(top: 80, left: 40, bottom: 80, right: 40), null, null);
+          [for (final p in _route) _point(p)], mb.CameraOptions(pitch: _pitch, bearing: 0), mb.MbxEdgeInsets(top: 80, left: 40, bottom: 80, right: 40), null, null);
       await map.setCamera(camera);
       return;
     }
@@ -135,8 +136,10 @@ class _ReplayScreenState extends State<ReplayScreen> with SingleTickerProviderSt
             const mb.FreeCameraOptions().withLocation(_point(LatLng(camLat, camLon)), altitude: _ground + _cameraUpM).lookingAt(runner, altitude: _ground)),
         map.getElevation(runner).then((e) => _ground = e ?? _ground), // null while the terrain there loads
       ]);
-    } catch (_) {
+    } on PlatformException {
       // the map went away mid-frame (Try again, or the screen closed)
+    } catch (e) {
+      debugPrint('Replay frame failed: $e');
     } finally {
       _inFlight = false;
     }
@@ -150,7 +153,7 @@ class _ReplayScreenState extends State<ReplayScreen> with SingleTickerProviderSt
 
   void _onLoadError(mb.MapLoadingErrorEventData e) {
     if (e.type == mb.MapLoadErrorType.SPRITE || e.type == mb.MapLoadErrorType.GLYPHS) return; // icons and labels; the map still shows
-    if (mounted && _problem == null) setState(() => _problem = _loadProblem(e.message));
+    if (mounted && _problem == null) setState(() => _problem = replayLoadProblem(e.message));
   }
 
   @override
@@ -169,7 +172,7 @@ class _ReplayScreenState extends State<ReplayScreen> with SingleTickerProviderSt
         mb.MapWidget(
           key: ValueKey(_attempt),
           styleUri: mb.MapboxStyles.STANDARD_SATELLITE,
-          viewport: mb.CameraViewportState(center: _point(widget.route.first), zoom: 13, pitch: _pitch),
+          viewport: mb.CameraViewportState(center: _point(_route.first), zoom: 13, pitch: _pitch),
           onMapCreated: _onMapCreated,
           onStyleLoadedListener: _onStyleLoaded,
           onMapLoadErrorListener: _onLoadError,
@@ -229,11 +232,18 @@ class _Header extends StatelessWidget {
 }
 
 /// What to tell Daniel when Mapbox reports [message] while loading: a refused token, or else no network.
-String _loadProblem(String message) {
+String replayLoadProblem(String message) {
   final m = message.toLowerCase();
   return m.contains('401') || m.contains('403') || m.contains('token') || m.contains('unauthorized') || m.contains('forbidden')
       ? 'Mapbox refused the token, so the replay map can\'t load.'
       : 'Couldn\'t load the replay map. It needs a network connection for satellite imagery and terrain.';
+}
+
+/// [t]'s positions in order, leaving out points without one.
+List<LatLng> trackPositions(Track t) {
+  final lat = t.lat, lon = t.lon;
+  if (lat == null || lon == null) return const [];
+  return [for (var i = 0; i < lat.length && i < lon.length; i++) if (lat[i] != null && lon[i] != null) LatLng(lat[i]!, lon[i]!)];
 }
 
 mb.Point _point(LatLng p) => mb.Point(coordinates: mb.Position(p.longitude, p.latitude));
