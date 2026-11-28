@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timburr/data/grade_adjusted.dart';
 import 'package:timburr/data/intervals.dart';
+import 'package:timburr/data/run_analysis.dart';
+import 'package:timburr/data/pace_zones.dart';
 import 'package:timburr/data/run_summary.dart';
 import 'package:timburr/data/track.dart';
 
@@ -319,6 +322,32 @@ void main() {
       expect(bars[0].header, 'Rep 1 · 4:36 /km · 172 bpm');
       expect(bars[1].header, 'Recovery');
     });
+
+    // Threshold 5:00 /km: Zone 1 from 6:27 /km, Zone 3 5:18-5:42, Zone 5 4:30-4:57, Zone 6 faster than 4:30.
+    final zones = paceZonesAt([(cardioId: 'old', distanceM: 10000, seconds: 3000.0, startedAt: DateTime.utc(2026, 11, 1))], DateTime.utc(2026, 11, 27))!;
+
+    test('with pace zones, each bar has the zone of its pace, and none without a pace or without zones', () {
+      final steps = [m(StepKind.warmup, 0, 300, 900), m(StepKind.rep, 300, 420, 480), m(StepKind.recovery, 420, 520, 250), m(StepKind.rep, 520, 580, 0)];
+      final track = Track(time: [0, 580], steps: steps);
+      expect([for (final b in summarizeRun(track, paceZones: zones).bars) b.paceZone], [3, 6, 1, null]); // 5:33, 4:10, 6:40 /km, no distance
+      expect([for (final b in summarizeRun(track).bars) b.paceZone], [null, null, null, null]);
+      final laps = Track(time: [10, 110, 210, 310], distance: [0, 300, 900, 1200], laps: [110, 250]);
+      expect([for (final b in summarizeRun(laps, paceZones: zones).bars) b.paceZone], [3, 6, 3]); // 5:33, 3:14, 5:33 /km
+    });
+
+    test("with pace zones, a bar's header adds its zone after its pace", () {
+      final track = Track(time: [0, 50, 150], hr: [172, 172, null], steps: [m(StepKind.rep, 0, 120, 434.8), m(StepKind.recovery, 120, 180, 0)]);
+      final bars = summarizeRun(track, paceZones: zones).bars;
+      expect(bars[0].header, 'Rep 1 · 4:36 /km · Zone 5 · VO2 Max · 172 bpm');
+      expect(bars[1].header, 'Recovery');
+    });
+
+    test('with pace zones, each km split has the zone of its pace; without, none', () {
+      final s = summarizeRun(Track(time: [0, 333, 583], distance: [0, 1000, 2000]), paceZones: zones); // 5:33 then 4:10 /km
+      expect([for (final k in s.splits) s.splitZone(k)], [3, 6]);
+      final none = summarizeRun(Track(time: [0, 333, 583], distance: [0, 1000, 2000]));
+      expect([for (final k in none.splits) none.splitZone(k)], [null, null]);
+    });
   });
 
   group('Rounds', () {
@@ -436,6 +465,129 @@ void main() {
       final t = Track(time: [0, 300, 540, 690], distance: [0, 1000, 2000, 2500]);
       final s = summarizeRun(t);
       expect([for (final x in s.splits) s.splitBar(x)], [closeTo(0.8, 1e-9), 1.0, closeTo(0.8, 1e-9)]);
+    });
+  });
+
+  group('grade-adjusted pace', () {
+    // 1000 s at 3 m/s on a steady [grade] (rise over run).
+    Track hill(double grade) {
+      final t = steady(1000);
+      return Track(time: t.time, distance: t.distance, altitude: [for (final d in t.distance!) 20 + d! * grade]);
+    }
+
+    test('a track whose altitude never changes (all zero, as some files write it) has none, as without altitude: it would only copy the pace', () {
+      final zero = Track(time: steady(1000).time, distance: steady(1000).distance, altitude: [for (final _ in steady(1000).time!) 0]);
+      for (final t in [zero, hill(0)]) {
+        final s = summarizeRun(t);
+        expect(s.gradeAdjustedPaceSecPerKm(300), isNull);
+        expect(s.gapSeries, isEmpty);
+      }
+    });
+
+    test('uphill it is faster than the pace and downhill slower, by Minetti\'s energy cost of the grade', () {
+      // Minetti et al. 2002: 3.6 J/kg/m on the flat, 5.968 at +10%, 2.152 at -10%; 5:00 /km is worth 300 * 3.6 / cost.
+      expect(summarizeRun(hill(0.1)).gradeAdjustedPaceSecPerKm(300), closeTo(181.0, 0.5));
+      expect(summarizeRun(hill(-0.1)).gradeAdjustedPaceSecPerKm(300), closeTo(501.9, 0.5));
+    });
+
+    test('a track without altitude has none', () {
+      expect(summarizeRun(steady(1000)).gradeAdjustedPaceSecPerKm(300), isNull);
+      expect(gradeAdjustedPaceSeries(steady(1000)), isEmpty);
+    });
+
+    test('the pace chart series follows the pace on the flat and is faster where the track climbs', () {
+      // Flat for 1500 m, then 10% up.
+      final t = steady(1000);
+      final climb = Track(time: t.time, distance: t.distance, altitude: [for (final d in t.distance!) d! <= 1500 ? 20 : 20 + (d - 1500) * 0.1]);
+      final gap = gradeAdjustedPaceSeries(climb), pace = chartSeries(climb, RunMetric.pace);
+      expect([for (final p in gap) p.$1], [for (final p in pace) p.$1]);
+      final (flatKm, flatGap) = gap.firstWhere((p) => p.$1 >= 1.0);
+      expect(flatGap, closeTo(333.3, 0.5), reason: 'at $flatKm km');
+      expect(gap.firstWhere((p) => p.$1 >= 2.8).$2, closeTo(333.3 * 3.6 / 5.968, 0.5)); // the 100 m before it all at +10%
+    });
+
+    test('on the 27 Nov run, which starts and ends at about the same height, it is within 5 s/km of the pace', () {
+      // Garmin showed 6:19 against a 6:22 pace for the same session on a partner's watch.
+      final gap = summarizeRun(nov27()).gradeAdjustedPaceSecPerKm(377)!;
+      expect(gap, closeTo(377, 5));
+    });
+  });
+
+  group('time in pace zone', () {
+    // Threshold 5:00 /km: Zone 1 from 6:27 /km, Zone 3 from 5:18 to 5:42, Zone 6 faster than 4:30.
+    final zones = paceZonesAt([(cardioId: 'old', distanceM: 10000, seconds: 3000.0, startedAt: DateTime.utc(2026, 11, 1))], DateTime.utc(2026, 11, 27))!;
+
+    test('each second running counts in the zone of its pace; a stop counts in none', () {
+      // 600 s at 3 m/s (5:33 /km), 60 s stopped, 300 s at 4 m/s (4:10 /km), 300 s at 2 m/s (8:20 /km).
+      final time = <int>[], dist = <double>[];
+      var d = 0.0;
+      for (var t = 0; t <= 1260; t++) {
+        if (t > 0) d += t <= 600 ? 3 : t <= 660 ? 0 : t <= 960 ? 4 : 2;
+        time.add(t);
+        dist.add(d);
+      }
+      final s = summarizeRun(Track(time: time, distance: dist), paceZones: zones);
+      expect(s.paceZones, same(zones));
+      final secs = s.paceZoneSec!;
+      expect(secs.length, 6);
+      expect(secs[0], closeTo(300, 10));
+      expect(secs[2], closeTo(600, 10));
+      expect(secs[5], closeTo(300, 10));
+      expect(secs[1] + secs[3] + secs[4], lessThan(20)); // only the seconds around a change of pace
+      expect(secs.reduce((a, b) => a + b), closeTo(1200, 2));
+    });
+
+    test('the zones add up to Moving time: a slow moment too short to be a stop counts, as it does in Moving time', () {
+      // 60 s at 3 m/s, 3 s at 0.2 m/s (under the 5 s auto-pause rule), 60 s at 3 m/s, 20 s standing (a stop), 60 s at 3 m/s.
+      final d = <double>[0];
+      for (final v in [for (var k = 0; k < 60; k++) 3.0, 0.2, 0.2, 0.2, for (var k = 0; k < 60; k++) 3.0, for (var k = 0; k < 20; k++) 0.0, for (var k = 0; k < 60; k++) 3.0]) {
+        d.add(d.last + v);
+      }
+      final t = Track(time: [for (var k = 0; k < d.length; k++) k], distance: d);
+      expect(autoPauseMovingSec(t), 183);
+      expect(summarizeRun(t, paceZones: zones).paceZoneSec!.reduce((a, b) => a + b), 183);
+    });
+
+    test('no zones, or no distance to pace by, and there is no time in zone', () {
+      expect(summarizeRun(steady(600)).paceZoneSec, isNull);
+      expect(summarizeRun(steady(600)).paceZones, isNull);
+      expect(summarizeRun(Track(time: [0, 60, 120]), paceZones: zones).paceZoneSec, isNull);
+    });
+  });
+
+  group('Walking time', () {
+    /// A point every second, moving at each of [mps] meters per second for one second.
+    Track moving(List<double> mps) {
+      final d = <double>[0];
+      for (final v in mps) {
+        d.add(d.last + v);
+      }
+      return Track(time: [for (var t = 0; t < d.length; t++) t], distance: d);
+    }
+
+    List<double> secs(int n, double mps) => [for (var k = 0; k < n; k++) mps];
+
+    test('time moving slower than the walking speed counts; running does not', () {
+      // 60 s running at 3 m/s (10.8 km/h), 40 s walking at 1.4 m/s (5 km/h), 30 s running.
+      expect(summarizeRun(moving([...secs(60, 3), ...secs(40, 1.4), ...secs(30, 3)])).walkingSec, 40);
+    });
+
+    test('a stop that auto-pause removes from Moving time is not walking', () {
+      // 30 s walking, standing still 20 s at a crossing, 30 s walking, then running.
+      expect(summarizeRun(moving([...secs(30, 1.4), ...secs(20, 0), ...secs(30, 1.4), ...secs(60, 3)])).walkingSec, 60);
+    });
+
+    test('a slow moment too short to be a stop is walking', () {
+      // 3 s standing is under the 5 s auto-pause rule, so it stays in Moving time, and it is slower than walking speed.
+      expect(summarizeRun(moving([...secs(30, 3), ...secs(3, 0), ...secs(30, 3)])).walkingSec, 3);
+    });
+
+    test('a run without time and distance has no Walking time', () {
+      expect(summarizeRun(Track(time: [0, 10, 20])).walkingSec, isNull);
+    });
+
+    test("Daniel's 27 Nov run", () {
+      expect(summarizeRun(nov27()).walkingSec, 546);
     });
   });
 }

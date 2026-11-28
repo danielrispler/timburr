@@ -7,11 +7,13 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../data/best_efforts.dart' show Effort;
 import '../../data/cardio.dart';
 import '../../data/db.dart';
 import '../../data/hr_zones.dart';
 import '../../data/interval_store.dart' show offersApplyPlan, planOf;
 import '../../data/load.dart';
+import '../../data/pace_zones.dart';
 import '../../data/run_analysis.dart';
 import '../../data/run_summary.dart' show summarizeRun;
 import '../../data/settings.dart';
@@ -25,6 +27,7 @@ import '../running/shoes_screen.dart' show ShoePicker;
 import 'activity_timer.dart';
 import 'max_hr.dart';
 import 'cardio_form.dart';
+import 'pace_zones.dart';
 import 'run_efforts.dart';
 import 'steps_chart.dart';
 
@@ -100,6 +103,7 @@ class _RunBody extends StatefulWidget {
 class _RunBodyState extends State<_RunBody> {
   RunMetric _metric = RunMetric.pace;
   final _selected = ValueNotifier<int?>(null); // the Steps chart's tapped bar, highlighted in the Steps table or the Laps
+  late final Stream<List<Effort>> _efforts = widget.store.watchBestEfforts(); // for the pace zones in force at the Run's start
 
   @override
   void dispose() {
@@ -110,20 +114,25 @@ class _RunBodyState extends State<_RunBody> {
   @override
   Widget build(BuildContext context) => StreamBuilder<AppSetting?>(
         stream: widget.settings.watch(),
-        builder: (context, s) => _build(context, effectiveMaxHr(s.data?.maxHr, s.data?.birthYear, DateTime.now())),
+        builder: (context, s) => StreamBuilder<List<Effort>>(
+          stream: _efforts,
+          builder: (context, e) => _build(context, effectiveMaxHr(s.data?.maxHr, s.data?.birthYear, DateTime.now()), paceZonesAt(e.data ?? const [], widget.run.startedAt)),
+        ),
       );
 
-  /// The page at [maxHr], the Max HR in force.
-  Widget _build(BuildContext context, int maxHr) {
+  /// The page at [maxHr], the Max HR in force, and [paceZones], the pace zones in force at the Run's start.
+  Widget _build(BuildContext context, int maxHr, PaceZones? paceZones) {
     final c = widget.run, t = widget.track;
     final loc = MaterialLocalizations.of(context);
     final pace = paceSecPerKm(c.distanceKm, c.durationSec);
-    final summary = t == null ? null : summarizeRun(t, maxHr: maxHr, plan: planOf(c));
+    final summary = t == null ? null : summarizeRun(t, maxHr: maxHr, plan: planOf(c), paceZones: paceZones);
+    final gap = pace == null ? null : summary?.gradeAdjustedPaceSecPerKm(pace);
     final splits = summary?.splits ?? const <KmSplit>[], elevation = summary?.elevation;
+    final splitZones = [for (final s in splits) summary!.splitZone(s)];
     String meters(double? m) => m == null ? '-' : '${m.round()} m';
     final laps = summary?.laps ?? const <Lap>[];
     final chart = summary == null || summary.bars.isEmpty ? null : StepsChart(summary.bars, selected: _selected);
-    final metrics = [if (t != null) for (final m in RunMetric.values) if (chartSeries(t, m).length >= 2) m];
+    final metrics = [if (summary != null) for (final m in RunMetric.values) if (summary.series[m]!.length >= 2) m];
     final metric = metrics.contains(_metric) ? _metric : metrics.firstOrNull;
     final at = c.startedAt.toLocal();
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
@@ -138,10 +147,13 @@ class _RunBodyState extends State<_RunBody> {
         child: Wrap(spacing: 8, runSpacing: 8, children: [
           _Stat('Distance', c.distanceKm == null ? '-' : '${c.distanceKm!.toStringAsFixed(2)} km'),
           _Stat('Moving time', formatDuration(c.durationSec)),
+          _Stat('Walking time', summary?.walkingSec == null ? '-' : formatDuration(summary!.walkingSec!)),
           _Stat('Elapsed time', c.elapsedSec == null ? '-' : formatDuration(c.elapsedSec!)),
           _Stat('Pace', pace == null ? '-' : '${formatPace(pace)} /km'),
+          if (gap != null) _Stat('GAP', '${formatPace(gap)} /km'), // grade-adjusted pace; hidden without altitude, or with one that never changes
           _Stat('Avg HR', c.avgHr?.toString() ?? '-'),
           _Stat('Max HR', c.maxHr?.toString() ?? '-'),
+          _Stat('Avg cadence', c.avgCadence == null ? '-' : '${c.avgCadence!.round()} spm'),
           if (runLoad(c, t, maxHr) case final load) _Stat('Relative Effort', load.estimated ? '-' : load.effort.round().toString()), // no HR, no score
           _Stat('Elevation gain', meters(c.elevationGainM)),
           _Stat('Descent', meters(elevation?.descent)),
@@ -163,19 +175,22 @@ class _RunBodyState extends State<_RunBody> {
             onSelectionChanged: (s) => setState(() => _metric = s.single),
           ),
         ),
-        _MetricChart(chartSeries(t!, metric), metric, repSpansKm: metric == RunMetric.pace ? summary!.repSpansKm : const []),
+        _MetricChart(summary!.series[metric]!, metric,
+            repSpansKm: metric == RunMetric.pace ? summary.repSpansKm : const [], gap: metric == RunMetric.pace ? summary.gapSeries : const []),
       ],
       ZoneBar(track: t, settings: widget.settings),
+      if (summary != null && splits.isNotEmpty) PaceZoneBar(zones: summary.paceZones, seconds: summary.paceZoneSec),
       if (splits.isNotEmpty) TileGroup(title: 'Splits', children: [
-        for (final s in splits)
+        for (final (i, s) in splits.indexed)
           ListTile(
             dense: true,
             leading: SizedBox(width: 56, child: Text(s.distanceM < 1000 ? '${(s.distanceM / 1000).toStringAsFixed(2)} km' : 'km ${s.index}')),
             title: Row(children: [
               SizedBox(width: 76, child: Text('${formatPace(s.paceSecPerKm)} /km')),
-              Expanded(child: _SplitBar(summary!.splitBar(s))),
+              Expanded(child: _SplitBar(summary!.splitBar(s), zone: splitZones[i])),
             ]),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (splitZones[i] case final zone?) SizedBox(key: const Key('split-zone'), width: 32, child: Text('Z$zone', textAlign: TextAlign.end)),
               if (summary.splitElevation) SizedBox(width: 56, child: Text(_signedMeters(s.elevationM), textAlign: TextAlign.end)),
               SizedBox(width: 64, child: Text(s.avgHr == null ? '' : '${s.avgHr} bpm', textAlign: TextAlign.end)),
             ]),
@@ -213,18 +228,19 @@ class _RunBodyState extends State<_RunBody> {
 /// A split's elevation change as "+12 m", "-3 m" or "0 m"; empty without altitude.
 String _signedMeters(double? m) => m == null ? '' : '${m.round() > 0 ? '+' : ''}${m.round()} m';
 
-/// A split's pace bar: [share] of the row's width, longer is faster.
+/// A split's pace bar: [share] of the row's width, longer is faster, in the colour of its pace [zone] when it has one.
 class _SplitBar extends StatelessWidget {
-  const _SplitBar(this.share);
+  const _SplitBar(this.share, {this.zone});
 
   final double share;
+  final int? zone;
 
   @override
   Widget build(BuildContext context) => Align(
         alignment: Alignment.centerLeft,
         child: FractionallySizedBox(
           widthFactor: share.clamp(0.0, 1.0),
-          child: Container(height: 8, decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary, borderRadius: BorderRadius.circular(4))),
+          child: Container(height: 8, decoration: BoxDecoration(color: zone == null ? Theme.of(context).colorScheme.primary : paceZoneColors[zone! - 1], borderRadius: BorderRadius.circular(4))),
         ),
       );
 }
@@ -294,12 +310,14 @@ class RunMap extends StatelessWidget {
 }
 
 /// Line over distance in km. Pace is drawn negated so faster is higher, and labelled back as m:ss. [repSpansKm] are shaded behind the line.
+/// [gap]: the grade-adjusted pace, drawn as a second, thinner line on the pace chart, with a legend; empty without altitude.
 class _MetricChart extends StatelessWidget {
-  const _MetricChart(this.points, this.metric, {this.repSpansKm = const []});
+  const _MetricChart(this.points, this.metric, {this.repSpansKm = const [], this.gap = const []});
 
   final List<(double, double)> points;
   final RunMetric metric;
   final List<(double, double)> repSpansKm;
+  final List<(double, double)> gap;
 
   @override
   Widget build(BuildContext context) {
@@ -307,7 +325,13 @@ class _MetricChart extends StatelessWidget {
     String label(double y) => pace ? formatPace(-y) : y.round().toString();
     // A round km step giving at most about four labels, so they never run into each other.
     final kmStep = [0.5, 1.0, 2.0, 5.0, 10.0].firstWhere((s) => points.last.$1 / s <= 4, orElse: () => 20.0);
-    return Padding(
+    final scheme = Theme.of(context).colorScheme;
+    Widget key(Color c, String text) => Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 16, height: 3, color: c),
+          const SizedBox(width: 6),
+          Text(text, style: Theme.of(context).textTheme.bodySmall),
+        ]);
+    final chart = Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 24, 8),
       child: AspectRatio(
         aspectRatio: 1.5,
@@ -320,7 +344,9 @@ class _MetricChart extends StatelessWidget {
               if (min(b, points.last.$1) > max(a, points.first.$1))
                 VerticalRangeAnnotation(x1: max(a, points.first.$1), x2: min(b, points.last.$1), color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15)),
           ]),
-          lineTouchData: LineTouchData(touchTooltipData: LineTouchTooltipData(getTooltipItems: (spots) => [for (final s in spots) LineTooltipItem('${label(s.y)} at ${s.x.toStringAsFixed(2)} km', const TextStyle(color: Colors.white))])),
+          lineTouchData: LineTouchData(touchTooltipData: LineTouchTooltipData(getTooltipItems: (spots) => [
+                for (final s in spots) LineTooltipItem('${s.barIndex == 1 ? 'GAP ' : ''}${label(s.y)} at ${s.x.toStringAsFixed(2)} km', const TextStyle(color: Colors.white)),
+              ])),
           titlesData: FlTitlesData(
             topTitles: const AxisTitles(),
             rightTitles: const AxisTitles(),
@@ -335,9 +361,25 @@ class _MetricChart extends StatelessWidget {
               dotData: const FlDotData(show: false),
               isCurved: false,
             ),
+            if (gap.isNotEmpty)
+              LineChartBarData(
+                spots: [for (final (x, y) in gap) FlSpot(x, -y)],
+                color: scheme.tertiary,
+                barWidth: 1.5,
+                dotData: const FlDotData(show: false),
+                isCurved: false,
+              ),
           ],
         )),
       ),
     );
+    if (gap.isEmpty) return chart;
+    return Column(children: [
+      chart,
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Wrap(spacing: 16, children: [key(scheme.primary, 'Pace'), key(scheme.tertiary, 'Grade-adjusted pace')]),
+      ),
+    ]);
   }
 }

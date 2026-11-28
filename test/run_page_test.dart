@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'dart:io';
 
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -35,19 +36,37 @@ void main() {
     await tester.pump(const Duration(seconds: 1)); // drift closes its stream with a zero timer
   }
 
-  Future<void> show(WidgetTester tester, {required bool gps, bool hr = true, bool alt = false, List<int>? laps}) async {
+  /// [earlier5k]: a 5.1 km Run at 4 m/s 20 days before, whose 5 km Best effort sets the pace zones.
+  Future<void> show(WidgetTester tester, {required bool gps, bool hr = true, bool alt = false, List<int>? laps, bool earlier5k = false, double? cadence}) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final db = AppDb(NativeDatabase.memory());
     addTearDown(db.close);
     final store = CardioStore(db);
-    final id = await tester.runAsync(() async => (await store.ingest(Recording(source: 'file', type: 'run', start: DateTime(2026, 11, 10, 7), elapsedSec: 699, externalId: 'a', distanceKm: 2.1, track: track(gps: gps, hr: hr, alt: alt, laps: laps)))).id!);
+    if (earlier5k) {
+      final far = Track(time: [for (var i = 0; i <= 1275; i++) i], distance: [for (var i = 0; i <= 1275; i++) i * 4.0]);
+      await tester.runAsync(() => store.ingest(Recording(source: 'file', type: 'run', start: DateTime(2026, 10, 21, 7), elapsedSec: 1275, externalId: 'b', distanceKm: 5.1, track: far)));
+    }
+    final id = await tester.runAsync(() async => (await store.ingest(Recording(source: 'file', type: 'run', start: DateTime(2026, 11, 10, 7), elapsedSec: 699, externalId: 'a', distanceKm: 2.1, avgCadence: cadence, track: track(gps: gps, hr: hr, alt: alt, laps: laps)))).id!);
     await tester.pumpWidget(MaterialApp(home: RunPage(store: store, id: id!)));
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
     await tester.pump();
     await tester.pump();
   }
+
+  testWidgets('a Run with altitude shows its grade-adjusted pace and a second line on the pace chart; one without shows neither', (tester) async {
+    int lines() => tester.widget<LineChart>(find.byType(LineChart)).data.lineBarsData.length;
+    await show(tester, gps: true, alt: true);
+    expect(find.text('GAP'), findsOneWidget);
+    expect(find.text('5:27 /km'), findsOneWidget); // a 5:33 pace: 3.3 m up per km is worth about 6 s/km (Minetti et al. 2002)
+    expect(lines(), 2);
+    await close(tester);
+    await show(tester, gps: true);
+    expect(find.text('GAP'), findsNothing);
+    expect(lines(), 1);
+    await close(tester);
+  });
 
   testWidgets('a Run with a route shows the map, its credit, stats and splits', (tester) async {
     await show(tester, gps: true);
@@ -55,6 +74,7 @@ void main() {
     expect(find.text('OpenStreetMap'), findsOneWidget);
     expect(find.text('Morning run'), findsOneWidget);
     expect(find.text('Moving time'), findsOneWidget);
+    expect(find.text('Walking time'), findsOneWidget);
     expect(find.text('km 1'), findsOneWidget);
     expect(find.text('Heart rate'), findsOneWidget);
     await close(tester);
@@ -86,6 +106,18 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('a Run with cadence shows it in steps a minute, one without shows -', (tester) async {
+    await show(tester, gps: true, cadence: 161.4);
+    expect(find.text('Avg cadence'), findsOneWidget);
+    expect(find.text('161 spm'), findsOneWidget);
+    await close(tester);
+    await show(tester, gps: true);
+    expect(find.text('Avg cadence'), findsOneWidget);
+    expect(find.text('161 spm'), findsNothing);
+    expect(find.descendant(of: find.ancestor(of: find.text('Avg cadence'), matching: find.byType(Column)).first, matching: find.text('-')), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('a Run without a route has the same page and no map', (tester) async {
     await show(tester, gps: false);
     expect(find.byType(FlutterMap), findsNothing);
@@ -104,6 +136,20 @@ void main() {
     expect(find.text('Heart rate zones'), findsNothing);
     expect(find.text('Relative Effort'), findsOneWidget);
     expect(find.text('35'), findsNothing); // no HR, no score
+    await close(tester);
+  });
+
+  testWidgets('a Run shows its time in pace zone from an earlier 5 km, or says why it has no pace zones', (tester) async {
+    await show(tester, gps: true, hr: false, earlier5k: true); // threshold 4:21 /km from 5 km in 20:50; 5:33 /km is Zone 2
+    expect(find.text('Pace zones'), findsOneWidget);
+    expect(find.text('Z6'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
+    expect(find.textContaining('Threshold 4:21 /km'), findsOneWidget);
+    await close(tester);
+    await show(tester, gps: true, hr: false);
+    expect(find.text('Pace zones'), findsOneWidget);
+    expect(find.textContaining('No pace zones for this Run.'), findsOneWidget);
+    expect(find.text('Z6'), findsNothing);
     await close(tester);
   });
 
@@ -224,6 +270,21 @@ void main() {
     await close(tester);
     await show(tester, gps: true);
     expect(find.byKey(const Key('steps-chart')), findsNothing); // no Laps, no Steps: no chart
+    await close(tester);
+  });
+
+  testWidgets('with pace zones, each split shows its zone and a tapped bar adds its zone to the header; without, neither', (tester) async {
+    Finder splitZone(String split) => find.descendant(of: find.ancestor(of: find.text(split), matching: find.byType(ListTile)), matching: find.byKey(const Key('split-zone')));
+    await show(tester, gps: true, earlier5k: true, laps: [200, 450]); // threshold 4:21 /km; 5:33 /km is Zone 2
+    expect(tester.widget<Text>(find.descendant(of: splitZone('km 1'), matching: find.byType(Text))).data, 'Z2');
+    expect(splitZone('km 2'), findsOneWidget);
+    await tapChart(tester, 300, 699);
+    expect(find.text('Lap 2 · 5:33 /km · Zone 2 · Endurance · 150 bpm'), findsOneWidget);
+    await close(tester);
+    await show(tester, gps: true, laps: [200, 450]);
+    expect(splitZone('km 1'), findsNothing);
+    await tapChart(tester, 300, 699);
+    expect(find.text('Lap 2 · 5:33 /km · 150 bpm'), findsOneWidget);
     await close(tester);
   });
 
