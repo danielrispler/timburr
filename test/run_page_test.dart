@@ -118,9 +118,18 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('a Run with a route has a Replay button; a build without a Mapbox token says so instead of a blank map', (tester) async {
+    await show(tester, gps: true);
+    await tester.tap(find.text('Replay'));
+    await tester.pumpAndSettle();
+    expect(find.text('This build has no Mapbox token, so the replay map can\'t load.'), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('a Run without a route has the same page and no map', (tester) async {
     await show(tester, gps: false);
     expect(find.byType(FlutterMap), findsNothing);
+    expect(find.text('Replay'), findsNothing);
     expect(find.text('Moving time'), findsOneWidget);
     expect(find.text('km 1'), findsOneWidget);
     await close(tester);

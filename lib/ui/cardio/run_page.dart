@@ -29,6 +29,7 @@ import 'activity_timer.dart';
 import 'max_hr.dart';
 import 'cardio_form.dart';
 import 'pace_zones.dart';
+import 'replay_screen.dart';
 import 'run_efforts.dart';
 import 'steps_chart.dart';
 
@@ -136,7 +137,19 @@ class _RunBodyState extends State<_RunBody> {
     final metric = metrics.contains(_metric) ? _metric : metrics.firstOrNull;
     final at = c.startedAt.toLocal();
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-      if (t != null && _positions(t).length >= 2) RunMap(_positions(t)),
+      if (t != null && _positions(t).length >= 2)
+        Stack(children: [
+          RunMap(_positions(t)),
+          Positioned(
+            top: 8,
+            right: 8,
+            child: FilledButton.tonalIcon(
+              icon: const Icon(Icons.threed_rotation),
+              label: const Text('Replay'),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReplayScreen(track: t, route: _positions(t)))),
+            ),
+          ),
+        ]),
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
         child: Text('${loc.formatMediumDate(at)}, ${TimeOfDay.fromDateTime(at).format(context)} · ${activityLabel(c.type)}',
