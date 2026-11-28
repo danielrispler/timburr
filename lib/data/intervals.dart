@@ -219,15 +219,9 @@ Map<String, LastTime> lastTimes(Iterable<(IntervalPlan, List<StepMark>)> newestF
   for (final (plan, marks) in newestFirst) {
     final planned = plan.steps;
     final sec = <String, int>{}, meters = <String, double>{}, step = <String, PlanStep>{};
-    var next = 0; // the first planned step not yet matched
-    for (var i = 0; i < marks.length; i++) {
+    for (final (i, j) in matchToPlan(planned, marks).indexed) {
+      if (j == null) continue;
       final m = marks[i];
-      var j = next;
-      while (j < planned.length && planned[j].kind != m.kind) {
-        j++;
-      }
-      if (j == planned.length) continue; // nothing left of its kind: a step after the plan, or one the plan does not have
-      next = j + 1;
       final s = planned[j].step;
       final whole = i < marks.length - 1 || (j == planned.length - 1 && s.kind == StepKind.cooldown);
       if (!whole || out.containsKey(s.id)) continue;
@@ -238,6 +232,19 @@ Map<String, LastTime> lastTimes(Iterable<(IntervalPlan, List<StepMark>)> newestF
     for (final id in sec.keys) {
       if (meters[id]! > 0) out[id] = LastTime(step[id]!.kind, step[id]!.target, sec[id]! / (meters[id]! / 1000));
     }
+  }
+  return out;
+}
+
+/// Which of the [planned] steps (normally `plan.steps`) each of [marks] ran: its index in [planned], or null when nothing of its kind is left in
+/// the plan (a step after the plan, or one the plan does not have). Each mark goes to the next planned step of its kind.
+List<int?> matchToPlan(List<PlannedStep> planned, List<StepMark> marks) {
+  var next = 0; // the first planned step not yet matched
+  final out = <int?>[];
+  for (final m in marks) {
+    final j = planned.indexWhere((p) => p.kind == m.kind, next);
+    if (j >= 0) next = j + 1;
+    out.add(j < 0 ? null : j);
   }
   return out;
 }

@@ -146,9 +146,26 @@ class StepRow {
   double? get paceSecPerKm => step.paceSecPerKm;
 }
 
-/// What the Run page summary shows, built by [summarizeRun]. Later fields (Rounds, bars, splits…) are added here beside [totals].
+/// One Round of a Repeat on a planned Interval run: its number in its Repeat from 1, the rows it spans ([first] to [last] in [RunSummary.rows])
+/// and its own totals per Step kind.
+class Round {
+  const Round(this.number, {required this.first, required this.last, required this.totals});
+
+  final int number, first, last;
+
+  /// One entry per Step kind the Round ran, in the order of [RunSummary.totals].
+  final List<KindTotals> totals;
+
+  KindTotals? totalsOf(StepKind kind) => totals.where((t) => t.kind == kind).firstOrNull;
+
+  /// The time and distance of all the Round's Steps.
+  int get sec => totals.fold(0, (n, t) => n + t.sec);
+  double get meters => totals.fold(0.0, (n, t) => n + t.meters);
+}
+
+/// What the Run page summary shows, built by [summarizeRun]. Later fields (bars, splits…) are added here beside [totals].
 class RunSummary {
-  const RunSummary({required this.totals, required this.rows, required this.repSpansKm});
+  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.rounds});
 
   /// One entry per Step kind the Run has, in the order Reps, Recovery, Warm-up, Cool-down; empty without Steps.
   final List<KindTotals> totals;
@@ -160,15 +177,18 @@ class RunSummary {
   /// reps or without time and distance on the track.
   final List<(double, double)> repSpansKm;
 
+  /// The Rounds of the plan's Repeats, in running order, each over consecutive [rows]; rows in none are Steps outside a Repeat or Steps the plan
+  /// did not have. Empty without a plan (a free Interval run is shown flat).
+  final List<Round> rounds;
+
   KindTotals? totalsOf(StepKind kind) => totals.where((t) => t.kind == kind).firstOrNull;
 }
 
 /// The order the totals are shown in: the hard part first.
 const _totalsOrder = [StepKind.rep, StepKind.recovery, StepKind.warmup, StepKind.cooldown];
 
-/// The Run page summary of a Run with [track] (its points and its Steps as run). [maxHr]: the Max HR in force, for each Step's HR zone.
-RunSummary summarizeRun(Track track, {int? maxHr}) {
-  final steps = track.steps ?? const <StepMark>[];
+/// The totals of each Step kind among [steps], in [_totalsOrder], with HR from [track].
+List<KindTotals> _totals(List<StepMark> steps, Track track) {
   final time = track.time, hr = track.hr;
   KindTotals? totals(StepKind kind) {
     final of = [for (final s in steps) if (s.kind == kind) s];
@@ -202,13 +222,51 @@ RunSummary summarizeRun(Track track, {int? maxHr}) {
         fastestNumber: fastestNumber);
   }
 
+  return [for (final k in _totalsOrder) ?totals(k)];
+}
+
+/// The Run page summary of a Run with [track] (its points and its Steps as run). [maxHr]: the Max HR in force, for each Step's HR zone.
+/// [plan]: the Run's copy of its Interval plan, for the Rounds.
+RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan}) {
+  final steps = track.steps ?? const <StepMark>[];
   var rep = 0;
   final rows = [
     for (final s in steps)
       if (stepAvgHr(track, s) case final hr)
         StepRow(s, label: stepLabel(s.kind, rep: s.kind == StepKind.rep ? ++rep : null), avgHr: hr, hrZone: hr == null || maxHr == null ? null : zoneOf(hr, maxHr)),
   ];
-  return RunSummary(totals: [for (final k in _totalsOrder) ?totals(k)], rows: rows, repSpansKm: _repSpansKm(track, steps));
+  return RunSummary(totals: _totals(steps, track), rows: rows, repSpansKm: _repSpansKm(track, steps), rounds: plan == null ? const [] : _rounds(track, steps, plan));
+}
+
+/// [steps] grouped into the Rounds of [plan]'s Repeats: each Step matched to the plan as Last time matches them ([matchToPlan]), and each run
+/// of consecutive Steps from the same Round of the same Repeat made one [Round].
+List<Round> _rounds(Track track, List<StepMark> steps, IntervalPlan plan) {
+  // The (Repeat, Round) of each of plan.steps, in the order IntervalPlan.steps writes them out; null outside a Repeat.
+  final roundOf = <(int, int)?>[];
+  for (final (r, item) in plan.items.indexed) {
+    switch (item) {
+      case PlanStep():
+        roundOf.add(null);
+      case PlanRepeat():
+        for (var n = 1; n <= item.times; n++) {
+          for (final _ in item.steps) {
+            roundOf.add((r, n));
+          }
+        }
+    }
+  }
+  final keys = [for (final j in matchToPlan(plan.steps, steps)) j == null ? null : roundOf[j]];
+  final out = <Round>[];
+  for (var i = 0; i < steps.length;) {
+    final key = keys[i];
+    var last = i;
+    while (key != null && last + 1 < steps.length && keys[last + 1] == key) {
+      last++;
+    }
+    if (key != null) out.add(Round(key.$2, first: i, last: last, totals: _totals(steps.sublist(i, last + 1), track)));
+    i = last + 1;
+  }
+  return out;
 }
 
 /// [steps]' reps as (start, end) km on [track]'s distance, the axis [chartSeries] draws on.
