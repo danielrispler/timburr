@@ -205,9 +205,9 @@ class StepBar {
   String get header => [label, if (paceSecPerKm != null) '${formatPace(paceSecPerKm!)} /km', if (avgHr != null) '$avgHr bpm'].join(' · ');
 }
 
-/// What the Run page summary shows, built by [summarizeRun]. Later fields (Rounds, bars, splits…) are added here beside [totals].
+/// What the Run page shows of a Run's track, built by [summarizeRun]: the page renders it and computes nothing itself.
 class RunSummary {
-  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.rounds, required this.splits, this.elevation, required this.bars, this.onTargetPct});
+  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.rounds, required this.splits, this.elevation, required this.laps, required this.bars, this.onTargetPct});
 
   /// The Steps chart: one bar per row, or per Lap on a Run with Laps and no Steps; empty with neither. On an Interval run, bar i is row i.
   final List<StepBar> bars;
@@ -223,6 +223,12 @@ class RunSummary {
 
   /// Gain, descent and min/max altitude; null when the track has no altitude.
   final Elevation? elevation;
+
+  /// Whether the splits have an elevation column: not without altitude.
+  bool get splitElevation => splits.any((s) => s.elevationM != null);
+
+  /// The Run's Laps ([lapsOf]); empty without Lap marks.
+  final List<Lap> laps;
 
   /// The length of [split]'s pace bar, 0 to 1: its speed as a share of the fastest split's, so longer is faster.
   double splitBar(KmSplit split) => splits.map((s) => s.paceSecPerKm).reduce(min) / split.paceSecPerKm;
@@ -299,6 +305,7 @@ RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan}) {
             targetPaceSecPerKm: match[i] == null ? null : planned[match[i]!].step.pace),
   ];
   final judged = [for (final r in rows) if (r.kind == StepKind.rep && r.fit != null) r.fit];
+  final laps = lapsOf(track);
   return RunSummary(
       totals: _totals(steps, track),
       rows: rows,
@@ -306,7 +313,8 @@ RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan}) {
       rounds: plan == null ? const [] : _rounds(track, steps, plan),
       splits: splitsPerKm(track),
       elevation: elevationOf(track),
-      bars: rows.isEmpty ? _lapBars(track) : [
+      laps: laps,
+      bars: rows.isEmpty ? _lapBars(track, laps) : [
         for (final r in rows) StepBar(startSec: r.step.startSec, sec: r.step.endSec - r.step.startSec, label: r.label, kind: r.kind, paceSecPerKm: r.paceSecPerKm, avgHr: r.avgHr),
       ],
       onTargetPct: judged.isEmpty ? null : (100 * judged.where((f) => f == TargetFit.onTarget).length / judged.length).round());
@@ -343,9 +351,9 @@ List<Round> _rounds(Track track, List<StepMark> steps, IntervalPlan plan) {
   return out;
 }
 
-/// The Steps chart of a Run with Laps: one bar per Lap.
-List<StepBar> _lapBars(Track track) => [
-      for (final l in lapsOf(track))
+/// The Steps chart of a Run with [laps]: one bar per Lap.
+List<StepBar> _lapBars(Track track, List<Lap> laps) => [
+      for (final l in laps)
         StepBar(
             startSec: l.startSec,
             sec: l.durationSec,
