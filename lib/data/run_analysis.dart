@@ -219,24 +219,29 @@ List<Lap> lapsOf(Track track) {
   final t = withGpsDistance(track);
   final idx = timedIndices(t);
   if (idx.length < 2) return const [];
-  final time = t.time!, dist = t.distance!;
-  double distAt(num sec) {
-    if (sec <= time[idx.first]!) return dist[idx.first]!;
-    for (var k = 1; k < idx.length; k++) {
-      final i = idx[k], p = idx[k - 1];
-      if (time[i]! >= sec) {
-        final span = time[i]! - time[p]!;
-        return span <= 0 ? dist[i]! : dist[p]! + (dist[i]! - dist[p]!) * (sec - time[p]!) / span;
-      }
-    }
-    return dist[idx.last]!;
-  }
+  final time = t.time!;
+  double distAt(num sec) => distAtSec(t, idx, sec);
 
   final bounds = [time[idx.first]!, ...marks, time[idx.last]!];
   return [
     for (var k = 0; k + 1 < bounds.length; k++)
       if (bounds[k + 1] > bounds[k]) Lap(k + 1, bounds[k + 1] - bounds[k], distAt(bounds[k + 1]) - distAt(bounds[k]), startSec: bounds[k]),
   ];
+}
+
+/// The distance in meters on [t] [sec] seconds in, interpolated between the two [idx] points (from [timedIndices]) around it; the first or last
+/// point's distance outside them.
+double distAtSec(Track t, List<int> idx, num sec) {
+  final time = t.time!, dist = t.distance!;
+  if (sec <= time[idx.first]!) return dist[idx.first]!;
+  for (var k = 1; k < idx.length; k++) {
+    final i = idx[k], p = idx[k - 1];
+    if (time[i]! >= sec) {
+      final span = time[i]! - time[p]!;
+      return span <= 0 ? dist[i]! : dist[p]! + (dist[i]! - dist[p]!) * (sec - time[p]!) / span;
+    }
+  }
+  return dist[idx.last]!;
 }
 
 /// Laps of a track that has times but no distance: their durations only.
@@ -251,13 +256,17 @@ List<Lap> _timeOnlyLaps(Track track, List<int> marks) {
 }
 
 /// The average heart rate over an Interval run's step [s], from the track's readings inside it; null without readings.
-int? stepAvgHr(Track t, StepMark s) {
+int? stepAvgHr(Track t, StepMark s) => stepsAvgHr(t, [s]);
+
+/// The average heart rate over [steps] together, from every reading of [t] inside one of them (from its start, before its end); null without
+/// readings.
+int? stepsAvgHr(Track t, List<StepMark> steps) {
   final time = t.time, hr = t.hr;
   if (time == null || hr == null) return null;
   var sum = 0, n = 0;
   for (var i = 0; i < time.length && i < hr.length; i++) {
     final at = time[i], bpm = hr[i];
-    if (at == null || bpm == null || at < s.startSec || at >= s.endSec) continue;
+    if (at == null || bpm == null || !steps.any((s) => at >= s.startSec && at < s.endSec)) continue;
     sum += bpm;
     n++;
   }

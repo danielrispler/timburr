@@ -10,9 +10,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../data/cardio.dart';
 import '../../data/db.dart';
 import '../../data/hr_zones.dart';
+import '../../data/interval_store.dart' show offersApplyPlan, planOf;
 import '../../data/load.dart';
 import '../../data/run_analysis.dart';
-import '../../data/run_summary.dart' show canApplyPlanTo, summarizeRun;
+import '../../data/run_summary.dart' show summarizeRun;
 import '../../data/settings.dart';
 import '../../data/track.dart';
 import '../core/chart_axis.dart';
@@ -107,15 +108,20 @@ class _RunBodyState extends State<_RunBody> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => StreamBuilder<AppSetting?>(
+        stream: widget.settings.watch(),
+        builder: (context, s) => _build(context, effectiveMaxHr(s.data?.maxHr, s.data?.birthYear, DateTime.now())),
+      );
+
+  /// The page at [maxHr], the Max HR in force.
+  Widget _build(BuildContext context, int maxHr) {
     final c = widget.run, t = widget.track;
     final loc = MaterialLocalizations.of(context);
     final pace = paceSecPerKm(c.distanceKm, c.durationSec);
-    final summary = t == null ? null : summarizeRun(t);
+    final summary = t == null ? null : summarizeRun(t, maxHr: maxHr, plan: planOf(c));
     final splits = summary?.splits ?? const <KmSplit>[], elevation = summary?.elevation;
-    final splitElevation = splits.any((s) => s.elevationM != null); // no elevation column without altitude
     String meters(double? m) => m == null ? '-' : '${m.round()} m';
-    final laps = t == null ? const <Lap>[] : lapsOf(t);
+    final laps = summary?.laps ?? const <Lap>[];
     final chart = summary == null || summary.bars.isEmpty ? null : StepsChart(summary.bars, selected: _selected);
     final metrics = [if (t != null) for (final m in RunMetric.values) if (chartSeries(t, m).length >= 2) m];
     final metric = metrics.contains(_metric) ? _metric : metrics.firstOrNull;
@@ -136,13 +142,7 @@ class _RunBodyState extends State<_RunBody> {
           _Stat('Pace', pace == null ? '-' : '${formatPace(pace)} /km'),
           _Stat('Avg HR', c.avgHr?.toString() ?? '-'),
           _Stat('Max HR', c.maxHr?.toString() ?? '-'),
-          StreamBuilder<AppSetting?>(
-            stream: widget.settings.watch(),
-            builder: (context, s) {
-              final load = runLoad(c, t, effectiveMaxHr(s.data?.maxHr, s.data?.birthYear, DateTime.now()));
-              return _Stat('Relative Effort', load.estimated ? '-' : load.effort.round().toString()); // no HR, no score
-            },
-          ),
+          if (runLoad(c, t, maxHr) case final load) _Stat('Relative Effort', load.estimated ? '-' : load.effort.round().toString()), // no HR, no score
           _Stat('Elevation gain', meters(c.elevationGainM)),
           _Stat('Descent', meters(elevation?.descent)),
           _Stat('Min elevation', meters(elevation?.min)),
@@ -176,14 +176,14 @@ class _RunBodyState extends State<_RunBody> {
               Expanded(child: _SplitBar(summary!.splitBar(s))),
             ]),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (splitElevation) SizedBox(width: 56, child: Text(_signedMeters(s.elevationM), textAlign: TextAlign.end)),
+              if (summary.splitElevation) SizedBox(width: 56, child: Text(_signedMeters(s.elevationM), textAlign: TextAlign.end)),
               SizedBox(width: 64, child: Text(s.avgHr == null ? '' : '${s.avgHr} bpm', textAlign: TextAlign.end)),
             ]),
           ),
       ]),
       if (chart != null && summary!.rows.isNotEmpty) chart,
-      if (t != null && c.type == 'interval') StepsSection(store: widget.store, run: c, track: t, selected: _selected),
-      if (t != null && canApplyPlanTo(t, applied: c.editedFields.contains('interval_plan')))
+      if (t != null && c.type == 'interval') StepsSection(store: widget.store, run: c, summary: summary!, selected: _selected),
+      if (t != null && offersApplyPlan(c, t))
         TileGroup(children: [
           ListTile(
             leading: const Icon(Icons.playlist_add_check),

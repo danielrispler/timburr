@@ -18,6 +18,9 @@ import 'track.dart';
 /// swim, sports); they load but are not offered or counted.
 const cardioTypes = ['run', 'interval'];
 
+/// The name in a Run's `edited_fields` that says its Steps were written by Apply plan, not recorded. It names no column, so merges skip nothing.
+const appliedStepsField = 'applied_steps';
+
 /// Seconds per km, or null when there is no distance.
 double? paceSecPerKm(double? distanceKm, int durationSec) =>
     distanceKm != null && distanceKm > 0 ? durationSec / distanceKm : null;
@@ -276,10 +279,13 @@ class CardioStore {
   Future<void> _saveTrack(String cardioId, Track t) =>
       _db.save(_db.cardioTracks, {'id': trackRowId(cardioId), 'cardio_id': cardioId, 'points': t.encode(), 'deleted_at': null});
 
-  /// Replaces the Steps as run kept in Run [id]'s track (Apply plan). Every other column of the track stays.
+  /// Replaces the Steps as run kept in Run [id]'s track (Apply plan), and marks them [appliedStepsField] so they may be replaced again. Every
+  /// other column of the track stays.
   Future<void> replaceSteps(String id, List<StepMark> steps) async {
     final t = (await _storedTrack(id))!;
-    await _saveTrack(id, Track(time: t.time, distance: t.distance, lat: t.lat, lon: t.lon, altitude: t.altitude, hr: t.hr, cadence: t.cadence, laps: t.laps, steps: steps));
+    await _saveTrack(id, t.copyWith(steps: steps));
+    final c = await watch(id).first;
+    if (!c.editedFields.contains(appliedStepsField)) await _db.save(_db.cardio, {..._columns(c), 'edited_fields': [...c.editedFields, appliedStepsField]});
   }
 
   /// Sets columns of a Run (SQL names to values) as Daniel's own edits: later recordings and syncs never replace them.

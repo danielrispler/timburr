@@ -6,9 +6,7 @@ import '../../data/cardio.dart';
 import '../../data/db.dart';
 import '../../data/interval_store.dart';
 import '../../data/intervals.dart';
-import '../../data/hr_zones.dart' show effectiveMaxHr;
-import '../../data/run_summary.dart' show KindTotals, StepRow, TargetFit, summarizeRun;
-import '../../data/track.dart';
+import '../../data/run_summary.dart' show KindTotals, RunSummary, StepRow, TargetFit;
 import '../cardio/max_hr.dart' show zoneColors;
 import '../cardio/run_page.dart';
 import '../core/series_chart.dart';
@@ -713,14 +711,16 @@ enum StepFilter { all, reps, recoveries }
 /// Reps are bold, the other Steps grey. A free one that has no plan yet offers Save as plan; one run
 /// to a plan links to its history.
 class StepsSection extends StatefulWidget {
-  const StepsSection({super.key, required this.store, required this.run, required this.track, this.selected});
+  const StepsSection({super.key, required this.store, required this.run, required this.summary, required this.selected});
 
   final CardioStore store;
   final CardioData run;
-  final Track track;
+
+  /// The Run page's summary of [run], built with its plan and the Max HR in force.
+  final RunSummary summary;
 
   /// The row the Run page's Steps chart has selected, by index in the summary's rows; it is highlighted.
-  final ValueListenable<int?>? selected;
+  final ValueListenable<int?> selected;
 
   @override
   State<StepsSection> createState() => _StepsSectionState();
@@ -750,13 +750,8 @@ class _StepsSectionState extends State<StepsSection> {
   }
 
   @override
-  Widget build(BuildContext context) => StreamBuilder<AppSetting?>(
-        stream: store.settings.watch(),
-        builder: (context, snap) => _build(context, effectiveMaxHr(snap.data?.maxHr, snap.data?.birthYear, DateTime.now())),
-      );
-
-  Widget _build(BuildContext context, int maxHr) {
-    final summary = summarizeRun(widget.track, maxHr: maxHr, plan: planOf(run));
+  Widget build(BuildContext context) {
+    final summary = widget.summary;
     if (summary.rows.isEmpty) return const SizedBox.shrink();
     final grey = Theme.of(context).disabledColor;
     final planId = run.intervalPlanId;
@@ -818,12 +813,10 @@ class _StepsSectionState extends State<StepsSection> {
   }
 
   /// [row], highlighted while it is the [StepsSection.selected] row.
-  Widget _selectable(int i, Widget row) => widget.selected == null
-      ? row
-      : ValueListenableBuilder<int?>(
-          valueListenable: widget.selected!,
-          builder: (context, v, _) => v == i ? ColoredBox(key: const Key('selected-step'), color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12), child: row) : row,
-        );
+  Widget _selectable(int i, Widget row) => ValueListenableBuilder<int?>(
+        valueListenable: widget.selected,
+        builder: (context, v, _) => v == i ? ColoredBox(key: const Key('selected-step'), color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12), child: row) : row,
+      );
 }
 
 /// The colour of a Step's Target pace line: green on target, blue too fast, red too slow.
