@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timburr/data/grade_adjusted.dart';
 import 'package:timburr/data/intervals.dart';
+import 'package:timburr/data/run_analysis.dart';
 import 'package:timburr/data/run_summary.dart';
 import 'package:timburr/data/track.dart';
 
@@ -436,6 +438,82 @@ void main() {
       final t = Track(time: [0, 300, 540, 690], distance: [0, 1000, 2000, 2500]);
       final s = summarizeRun(t);
       expect([for (final x in s.splits) s.splitBar(x)], [closeTo(0.8, 1e-9), 1.0, closeTo(0.8, 1e-9)]);
+    });
+  });
+
+  group('grade-adjusted pace', () {
+    // 1000 s at 3 m/s on a steady [grade] (rise over run).
+    Track hill(double grade) {
+      final t = steady(1000);
+      return Track(time: t.time, distance: t.distance, altitude: [for (final d in t.distance!) 20 + d! * grade]);
+    }
+
+    test('on a flat track it equals the pace', () {
+      expect(summarizeRun(hill(0)).gradeAdjustedPaceSecPerKm(300), closeTo(300, 1e-6));
+    });
+
+    test('uphill it is faster than the pace and downhill slower, by Minetti\'s energy cost of the grade', () {
+      // Minetti et al. 2002: 3.6 J/kg/m on the flat, 5.968 at +10%, 2.152 at -10%; 5:00 /km is worth 300 * 3.6 / cost.
+      expect(summarizeRun(hill(0.1)).gradeAdjustedPaceSecPerKm(300), closeTo(181.0, 0.5));
+      expect(summarizeRun(hill(-0.1)).gradeAdjustedPaceSecPerKm(300), closeTo(501.9, 0.5));
+    });
+
+    test('a track without altitude has none', () {
+      expect(summarizeRun(steady(1000)).gradeAdjustedPaceSecPerKm(300), isNull);
+      expect(gradeAdjustedPaceSeries(steady(1000)), isEmpty);
+    });
+
+    test('the pace chart series follows the pace on the flat and is faster where the track climbs', () {
+      // Flat for 1500 m, then 10% up.
+      final t = steady(1000);
+      final climb = Track(time: t.time, distance: t.distance, altitude: [for (final d in t.distance!) d! <= 1500 ? 20 : 20 + (d - 1500) * 0.1]);
+      final gap = gradeAdjustedPaceSeries(climb), pace = chartSeries(climb, RunMetric.pace);
+      expect([for (final p in gap) p.$1], [for (final p in pace) p.$1]);
+      final (flatKm, flatGap) = gap.firstWhere((p) => p.$1 >= 1.0);
+      expect(flatGap, closeTo(333.3, 0.5), reason: 'at $flatKm km');
+      expect(gap.firstWhere((p) => p.$1 >= 2.8).$2, closeTo(333.3 * 3.6 / 5.968, 0.5)); // the 100 m before it all at +10%
+    });
+
+    test('on the 27 Nov run, which starts and ends at about the same height, it is within 5 s/km of the pace', () {
+      // Garmin showed 6:19 against a 6:22 pace for the same session on a partner's watch.
+      final gap = summarizeRun(nov27()).gradeAdjustedPaceSecPerKm(377)!;
+      expect(gap, closeTo(377, 5));
+    });
+  });
+
+  group('Walking time', () {
+    /// A point every second, moving at each of [mps] meters per second for one second.
+    Track moving(List<double> mps) {
+      final d = <double>[0];
+      for (final v in mps) {
+        d.add(d.last + v);
+      }
+      return Track(time: [for (var t = 0; t < d.length; t++) t], distance: d);
+    }
+
+    List<double> secs(int n, double mps) => [for (var k = 0; k < n; k++) mps];
+
+    test('time moving slower than the walking speed counts; running does not', () {
+      // 60 s running at 3 m/s (10.8 km/h), 40 s walking at 1.4 m/s (5 km/h), 30 s running.
+      expect(summarizeRun(moving([...secs(60, 3), ...secs(40, 1.4), ...secs(30, 3)])).walkingSec, 40);
+    });
+
+    test('a stop that auto-pause removes from Moving time is not walking', () {
+      // 30 s walking, standing still 20 s at a crossing, 30 s walking, then running.
+      expect(summarizeRun(moving([...secs(30, 1.4), ...secs(20, 0), ...secs(30, 1.4), ...secs(60, 3)])).walkingSec, 60);
+    });
+
+    test('a slow moment too short to be a stop is walking', () {
+      // 3 s standing is under the 5 s auto-pause rule, so it stays in Moving time, and it is slower than walking speed.
+      expect(summarizeRun(moving([...secs(30, 3), ...secs(3, 0), ...secs(30, 3)])).walkingSec, 3);
+    });
+
+    test('a run without time and distance has no Walking time', () {
+      expect(summarizeRun(Track(time: [0, 10, 20])).walkingSec, isNull);
+    });
+
+    test("Daniel's 27 Nov run", () {
+      expect(summarizeRun(nov27()).walkingSec, 546);
     });
   });
 }
