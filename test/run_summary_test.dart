@@ -205,5 +205,28 @@ void main() {
       expect(summarizeRun(track).rows[1].hrZone, isNull); // no Max HR given: no zones
       expect(summarizeRun(Track(time: [0, 60])).rows, isEmpty);
     });
+
+    test("rep spans: each rep's start and end on the track's distance axis in km, between points too; none without distance", () {
+      final steps = [m(StepKind.warmup, 0, 50, 150), m(StepKind.rep, 50, 250, 900), m(StepKind.recovery, 250, 280, 90), m(StepKind.rep, 280, 300, 60)];
+      final track = Track(time: [0, 100, 200, 300], distance: [0, 300, 900, 1200], steps: steps); // 3 m/s, then 6, then 3
+      final spans = summarizeRun(track).repSpansKm;
+      expect([for (final (a, b) in spans) ...[a, b]], pairwiseCompare([0.15, 1.05, 1.14, 1.2], (double x, double y) => (x - y).abs() < 1e-9, 'within 1e-9 of'));
+      // 50 s in is 150 m and 250 s in 1050 m; the 2nd rep runs 280-300 s
+      expect(summarizeRun(Track(time: [0, 100, 200, 300], steps: steps)).repSpansKm, isEmpty); // a treadmill run
+      expect(summarizeRun(Track(time: [0, 100], distance: [0, 300])).repSpansKm, isEmpty); // no Steps
+    });
+
+    test('the 27 Nov run with the 5-Round plan applied: 10 rep spans, each as long as its rep', () {
+      final p = plan([warmup, PlanRepeat('x', 5, [rep(const StepTarget.time(120)), recovery(const StepTarget.time(60)), rep(const StepTarget.time(30)), recovery(const StepTarget.time(180))])]);
+      final run = nov27();
+      final steps = applyPlan(run, p, 370);
+      final spans = summarizeRun(Track(time: run.time, distance: run.distance, lat: run.lat, lon: run.lon, steps: steps)).repSpansKm;
+      final reps = [for (final s in steps) if (s.kind == StepKind.rep) s];
+      expect(spans.length, 10);
+      for (final (i, r) in reps.indexed) {
+        expect(spans[i].$2 - spans[i].$1, closeTo(r.meters / 1000, 0.001));
+        if (i > 0) expect(spans[i].$1, greaterThan(spans[i - 1].$2)); // a recovery between every two reps
+      }
+    });
   });
 }
