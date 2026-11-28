@@ -6,7 +6,7 @@ import '../../data/db.dart';
 import '../../data/interval_store.dart';
 import '../../data/intervals.dart';
 import '../../data/hr_zones.dart' show effectiveMaxHr;
-import '../../data/run_summary.dart' show StepRow, TargetFit, summarizeRun;
+import '../../data/run_summary.dart' show KindTotals, StepRow, TargetFit, summarizeRun;
 import '../../data/track.dart';
 import '../cardio/max_hr.dart' show zoneColors;
 import '../cardio/run_page.dart';
@@ -708,7 +708,8 @@ class PlanHistoryPage extends StatelessWidget {
 enum StepFilter { all, reps, recoveries }
 
 /// An Interval run's Steps on its Run page: the totals of each Step kind, then a table of the Steps (time, distance, pace, average HR and its
-/// zone), filtered to All, Reps or Recoveries. Reps are bold, the other Steps grey. A free one that has no plan yet offers Save as plan; one run
+/// zone), filtered to All, Reps or Recoveries. On a planned run the Steps of each Repeat sit under "Round N" headers with the Round's totals.
+/// Reps are bold, the other Steps grey. A free one that has no plan yet offers Save as plan; one run
 /// to a plan links to its history.
 class StepsSection extends StatefulWidget {
   const StepsSection({super.key, required this.store, required this.run, required this.track});
@@ -757,6 +758,10 @@ class _StepsSectionState extends State<StepsSection> {
     final planId = run.intervalPlanId;
     bool shown(StepKind k) => switch (_filter) { StepFilter.all => true, StepFilter.reps => k == StepKind.rep, StepFilter.recoveries => k == StepKind.recovery };
     TextStyle? styleOf(StepKind k) => k == StepKind.rep ? const TextStyle(fontWeight: FontWeight.w600) : TextStyle(color: grey);
+    String kindName(StepKind k) => switch (k) { StepKind.rep => 'Reps', StepKind.recovery => 'Recoveries', final k => stepLabel(k) };
+    String line(KindTotals t) => '${(t.meters / 1000).toStringAsFixed(2)} km · ${formatDuration(t.sec)}${t.avgPaceSecPerKm == null ? '' : ' · ${formatPace(t.avgPaceSecPerKm!)} /km'}';
+    final roundAt = {for (final r in summary.rounds) r.first: r};
+    final inRound = {for (final r in summary.rounds) for (var i = r.first; i <= r.last; i++) i};
     return TileGroup(title: 'Steps', children: [
       Padding(
         padding: const EdgeInsets.all(8),
@@ -776,8 +781,8 @@ class _StepsSectionState extends State<StepsSection> {
         if (shown(t.kind))
           ListTile(
             dense: true,
-            leading: SizedBox(width: 80, child: Text(switch (t.kind) { StepKind.rep => 'Reps', StepKind.recovery => 'Recoveries', final k => stepLabel(k) }, style: styleOf(t.kind))),
-            title: Text('${t.count} · ${(t.meters / 1000).toStringAsFixed(2)} km · ${formatDuration(t.sec)}${t.avgPaceSecPerKm == null ? '' : ' · ${formatPace(t.avgPaceSecPerKm!)} /km'}', style: styleOf(t.kind)),
+            leading: SizedBox(width: 80, child: Text(kindName(t.kind), style: styleOf(t.kind))),
+            title: Text('${t.count} · ${line(t)}', style: styleOf(t.kind)),
             subtitle: switch ([
               if (t.kind == StepKind.rep && t.fastest != null) 'Fastest: ${stepLabel(StepKind.rep, rep: t.fastestNumber)} · ${formatPace(t.fastest!.paceSecPerKm!)} /km',
               if (t.kind == StepKind.rep && summary.onTargetPct != null) 'On target: ${summary.onTargetPct}% of reps',
@@ -785,8 +790,16 @@ class _StepsSectionState extends State<StepsSection> {
             trailing: Text(t.avgHr == null ? '' : '${t.avgHr} bpm', style: styleOf(t.kind)),
           ),
       _StepCells(const ['Step', 'Time', 'Km', 'Pace', 'HR', 'Zone'], style: Theme.of(context).textTheme.labelSmall?.copyWith(color: grey)),
-      for (final (i, r) in summary.rows.indexed)
-        if (shown(r.kind)) _StepCells.of(r, key: Key('step-row-$i'), style: styleOf(r.kind)),
+      for (final (i, r) in summary.rows.indexed) ...[
+        if (roundAt[i] case final round? when summary.rows.sublist(round.first, round.last + 1).any((r) => shown(r.kind)))
+          ListTile(
+            key: Key('round-$i'),
+            dense: true,
+            title: Text('Round ${round.number}', style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text([for (final t in round.totals) if (shown(t.kind)) '${kindName(t.kind)} ${line(t)}${t.avgHr == null ? '' : ' · ${t.avgHr} bpm'}'].join('\n')),
+          ),
+        if (shown(r.kind)) _StepCells.of(r, key: Key('step-row-$i'), style: styleOf(r.kind), indent: inRound.contains(i)),
+      ],
       if (planId == null)
         ListTile(leading: const Icon(Icons.bookmark_add_outlined), title: const Text('Save as plan'), onTap: () => _saveAsPlan(context))
       else
@@ -814,11 +827,11 @@ String? _targetLine(StepRow r) => switch ((r.targetPaceSecPerKm, r.paceDiffSecPe
 /// One line of the Steps table: Step, time, km, pace, HR, zone, each in its own column. The zone is coloured as on the HR zone bar. A Step with a
 /// Target pace has it below, coloured by how close the pace came.
 class _StepCells extends StatelessWidget {
-  const _StepCells(this.cells, {super.key, this.style, this.zone, this.target, this.fit});
+  const _StepCells(this.cells, {super.key, this.style, this.zone, this.indent = false, this.target, this.fit});
 
-  _StepCells.of(StepRow r, {Key? key, TextStyle? style})
+  _StepCells.of(StepRow r, {Key? key, TextStyle? style, bool indent = false})
       : this([r.label, formatDuration(r.sec), (r.meters / 1000).toStringAsFixed(2), r.paceSecPerKm == null ? '-' : formatPace(r.paceSecPerKm!), r.avgHr?.toString() ?? '', r.hrZone == null ? '' : 'Z${r.hrZone}'],
-            key: key, style: style, zone: r.hrZone, target: _targetLine(r), fit: r.fit);
+            key: key, style: style, zone: r.hrZone, indent: indent, target: _targetLine(r), fit: r.fit);
 
   final List<String> cells;
   final TextStyle? style;
@@ -826,11 +839,14 @@ class _StepCells extends StatelessWidget {
   final String? target;
   final TargetFit? fit;
 
+  /// A Step inside a Round, set in under its header.
+  final bool indent;
+
   static const _flex = [4, 2, 2, 2, 2, 2];
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        padding: EdgeInsets.fromLTRB(indent ? 32 : 16, 8, 16, 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Row(children: [
             for (final (i, c) in cells.indexed)
