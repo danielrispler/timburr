@@ -111,9 +111,11 @@ class _RunBodyState extends State<_RunBody> {
     final c = widget.run, t = widget.track;
     final loc = MaterialLocalizations.of(context);
     final pace = paceSecPerKm(c.distanceKm, c.durationSec);
-    final splits = t == null ? const <KmSplit>[] : splitsPerKm(t);
-    final laps = t == null ? const <Lap>[] : lapsOf(t);
     final summary = t == null ? null : summarizeRun(t);
+    final splits = summary?.splits ?? const <KmSplit>[], elevation = summary?.elevation;
+    final splitElevation = splits.any((s) => s.elevationM != null); // no elevation column without altitude
+    String meters(double? m) => m == null ? '-' : '${m.round()} m';
+    final laps = t == null ? const <Lap>[] : lapsOf(t);
     final chart = summary == null || summary.bars.isEmpty ? null : StepsChart(summary.bars, selected: _selected);
     final metrics = [if (t != null) for (final m in RunMetric.values) if (chartSeries(t, m).length >= 2) m];
     final metric = metrics.contains(_metric) ? _metric : metrics.firstOrNull;
@@ -141,7 +143,10 @@ class _RunBodyState extends State<_RunBody> {
               return _Stat('Relative Effort', load.estimated ? '-' : load.effort.round().toString()); // no HR, no score
             },
           ),
-          _Stat('Elevation gain', c.elevationGainM == null ? '-' : '${c.elevationGainM!.round()} m'),
+          _Stat('Elevation gain', meters(c.elevationGainM)),
+          _Stat('Descent', meters(elevation?.descent)),
+          _Stat('Min elevation', meters(elevation?.min)),
+          _Stat('Max elevation', meters(elevation?.max)),
         ]),
       ),
       if (c.notes?.isNotEmpty == true) Padding(padding: const EdgeInsets.fromLTRB(20, 4, 20, 8), child: Text(c.notes!)),
@@ -166,8 +171,14 @@ class _RunBodyState extends State<_RunBody> {
           ListTile(
             dense: true,
             leading: SizedBox(width: 56, child: Text(s.distanceM < 1000 ? '${(s.distanceM / 1000).toStringAsFixed(2)} km' : 'km ${s.index}')),
-            title: Text('${formatPace(s.paceSecPerKm)} /km'),
-            trailing: Text(s.avgHr == null ? '' : '${s.avgHr} bpm'),
+            title: Row(children: [
+              SizedBox(width: 76, child: Text('${formatPace(s.paceSecPerKm)} /km')),
+              Expanded(child: _SplitBar(summary!.splitBar(s))),
+            ]),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (splitElevation) SizedBox(width: 56, child: Text(_signedMeters(s.elevationM), textAlign: TextAlign.end)),
+              SizedBox(width: 64, child: Text(s.avgHr == null ? '' : '${s.avgHr} bpm', textAlign: TextAlign.end)),
+            ]),
           ),
       ]),
       if (chart != null && summary!.rows.isNotEmpty) chart,
@@ -197,6 +208,25 @@ class _RunBodyState extends State<_RunBody> {
       MatchedRouteTile(store: widget.store, runId: c.id),
     ]);
   }
+}
+
+/// A split's elevation change as "+12 m", "-3 m" or "0 m"; empty without altitude.
+String _signedMeters(double? m) => m == null ? '' : '${m.round() > 0 ? '+' : ''}${m.round()} m';
+
+/// A split's pace bar: [share] of the row's width, longer is faster.
+class _SplitBar extends StatelessWidget {
+  const _SplitBar(this.share);
+
+  final double share;
+
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.centerLeft,
+        child: FractionallySizedBox(
+          widthFactor: share.clamp(0.0, 1.0),
+          child: Container(height: 8, decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary, borderRadius: BorderRadius.circular(4))),
+        ),
+      );
 }
 
 List<LatLng> _positions(Track t) {
