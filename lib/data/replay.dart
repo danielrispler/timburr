@@ -20,8 +20,9 @@ const replayPaceM = 100.0;
 
 /// The heading is the direction from this far behind the marker to this far ahead of it, so GPS jitter averages out and a sharp turn is
 /// turned through over twice this distance: [minHeadingWindowM], or [headingWindowShare] of the route, whichever is longer. A share keeps
-/// the turn about the same time on screen for any length of Run (at an even pace, 1/60 each side is about a second of a 30 s replay).
-const minHeadingWindowM = 30.0, headingWindowShare = 1 / 60;
+/// the turn about the same time on screen for any length of Run (at an even pace, 1/40 each side is 1.5 s of a 30 s replay). The camera
+/// then eases toward this heading over time ([CameraFollower]).
+const minHeadingWindowM = 150.0, headingWindowShare = 1 / 40;
 
 /// The Replay timeline of a Run: its positioned points with a clock to play them by. The clock is Moving time, so stops (and pauses,
 /// where the track has no points) take no replay time, while a stretch where only the GPS dropped plays at the pace it was run.
@@ -133,4 +134,42 @@ double advanceReplay(double fraction, double sec, {double speed = 1}) => min(1.0
   final lat2 = asin(sin(lat1) * cos(r) + cos(lat1) * sin(r) * cos(b));
   final lon2 = lon1 + atan2(sin(b) * sin(r) * cos(lat1), cos(r) - sin(lat1) * sin(lat2));
   return (lat2 * 180 / pi, lon2 * 180 / pi);
+}
+
+/// How fast the follow camera catches up with the heading and ground height it is given, in seconds of screen time: about how far it
+/// lags behind them. Long enough that GPS wobble left in the heading is damped out, short enough that a turn is still followed.
+const cameraSmoothSec = 1.2;
+
+/// The follow camera's bearing and ground height, eased over screen time toward the targets it is stepped with, as a critically damped
+/// spring: no overshoot, no snap, and the same path at any frame rate. The bearing turns the short way round (359 to 1 is 2 degrees).
+class CameraFollower {
+  CameraFollower({required double bearingDeg, required double groundM}) : _bearing = _Spring(bearingDeg), _ground = _Spring(groundM);
+
+  final _Spring _bearing, _ground;
+
+  /// Clockwise from north, in [0, 360).
+  double get bearingDeg => _bearing.x % 360;
+  double get groundM => _ground.x;
+
+  /// Moves [dt] seconds of screen time toward [targetBearingDeg] and [targetGroundM].
+  void step(double targetBearingDeg, double targetGroundM, double dt) {
+    final b = _bearing.x % 360, turn = (targetBearingDeg - b + 540) % 360 - 180; // the shortest way, -180..180
+    _bearing.x = b;
+    _bearing.step(b + turn, dt);
+    _ground.step(targetGroundM, dt);
+  }
+}
+
+/// A critically damped spring at [x], stepped exactly for a target held over each step.
+class _Spring {
+  _Spring(this.x);
+
+  double x, _v = 0;
+  static const _omega = 2 / cameraSmoothSec;
+
+  void step(double target, double dt) {
+    final e = x - target, k = (_v + _omega * e) * dt, decay = exp(-_omega * dt);
+    _v = (_v - _omega * k) * decay;
+    x = target + (e + k) * decay;
+  }
 }
