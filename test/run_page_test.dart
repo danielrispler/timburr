@@ -160,6 +160,7 @@ void main() {
     expect(find.text('Warm-up'), findsNWidgets(2)); // its totals row, then its own row
     expect(find.text('Cool-down'), findsNWidgets(2));
     expect(find.text('Rep 2'), findsOneWidget); // the Steps themselves follow
+    expect(find.textContaining('Round'), findsNothing); // a free Interval run is flat
     await close(tester);
   });
 
@@ -232,6 +233,9 @@ void main() {
     expect((run!.type, run.intervalPlan != null), ('interval', true));
     expect(find.text('Steps'), findsOneWidget); // back on the Run page, now with its Steps
     expect(find.text('Apply plan'), findsOneWidget); // and it can be applied again
+    expect(find.byKey(const Key('round-1')), findsOneWidget); // its Steps grouped under the Repeat's Rounds: before Rep 1 (row 1) and Rep 2 (row 3)
+    expect(find.byKey(const Key('round-3')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('round-3')), matching: find.text('Round 2')), findsOneWidget);
     await close(tester);
   });
 }

@@ -230,6 +230,87 @@ void main() {
     });
   });
 
+  group('Rounds', () {
+    StepMark m(StepKind k, int start, int end, double meters) => StepMark(k, start, end, end - start, meters);
+    const t60 = StepTarget.time(60), t100 = StepTarget.time(100);
+    List<(int, int, int)> rounds(RunSummary s) => [for (final r in s.rounds) (r.number, r.first, r.last)];
+
+    test("one Repeat: the Steps of each Round grouped as Round 1, 2…, each with its own totals; the warm-up and cool-down outside them", () {
+      final p = plan([warmup, PlanRepeat('x', 2, [rep(t100), recovery(t60)]), const PlanStep('d', StepKind.cooldown, null)]);
+      final steps = [
+        m(StepKind.warmup, 0, 300, 800),
+        m(StepKind.rep, 300, 400, 400), // 4:10 /km
+        m(StepKind.recovery, 400, 460, 150),
+        m(StepKind.rep, 460, 560, 380),
+        m(StepKind.recovery, 560, 620, 140),
+        m(StepKind.cooldown, 620, 900, 700),
+      ];
+      final track = Track(time: [0, 350, 430, 500, 600, 700], hr: [120, 170, 150, 176, 148, 130], steps: steps);
+      final s = summarizeRun(track, plan: p);
+      expect(rounds(s), [(1, 1, 2), (2, 3, 4)]); // rows 1-2 and 3-4; the warm-up (row 0) and cool-down (row 5) are in no Round
+      final r2 = s.rounds[1];
+      expect([for (final k in r2.totals) k.kind], [StepKind.rep, StepKind.recovery]);
+      final reps = r2.totalsOf(StepKind.rep)!;
+      expect((reps.count, reps.sec, reps.meters, reps.avgHr), (1, 100, 380.0, 176));
+      expect(reps.avgPaceSecPerKm, closeTo(100 / 0.38, 0.01));
+      expect((r2.sec, r2.meters), (160, 520.0)); // the whole Round
+      expect(summarizeRun(track).rounds, isEmpty); // no plan given: flat
+    });
+
+    test('two Repeats with a Step between them: each Repeat numbers its own Rounds, and the Step between sits in none', () {
+      final p = plan([
+        PlanRepeat('a', 2, [rep(t100), recovery(t60)]),
+        const PlanStep('j', StepKind.recovery, StepTarget.time(120)), // a longer recovery between the Repeats
+        PlanRepeat('b', 2, [const PlanStep('s', StepKind.rep, StepTarget.time(30))]),
+      ]);
+      final steps = [
+        m(StepKind.rep, 0, 100, 400), m(StepKind.recovery, 100, 160, 150), m(StepKind.rep, 160, 260, 400), m(StepKind.recovery, 260, 320, 150),
+        m(StepKind.recovery, 320, 440, 300),
+        m(StepKind.rep, 440, 470, 150), m(StepKind.rep, 470, 500, 150),
+      ];
+      final s = summarizeRun(Track(steps: steps), plan: p);
+      expect(rounds(s), [(1, 0, 1), (2, 2, 3), (1, 5, 5), (2, 6, 6)]);
+      expect([for (final r in s.rows) r.label], ['Rep 1', 'Recovery', 'Rep 2', 'Recovery', 'Recovery', 'Rep 3', 'Rep 4']); // rows stay in running order
+    });
+
+    test('a run that ended mid-Round shows that Round with only the Steps it ran', () {
+      final p = plan([warmup, PlanRepeat('x', 3, [rep(t100), recovery(t60)])]);
+      final steps = [m(StepKind.warmup, 0, 300, 800), m(StepKind.rep, 300, 400, 400), m(StepKind.recovery, 400, 460, 150), m(StepKind.rep, 460, 520, 250)];
+      final s = summarizeRun(Track(steps: steps), plan: p);
+      expect(rounds(s), [(1, 1, 2), (2, 3, 3)]); // Round 2 was cut short in its rep; Round 3 never ran
+      expect(s.rounds[1].totals.map((t) => t.kind), [StepKind.rep]);
+      expect(s.rows.length, 4); // every Step still shows
+    });
+
+    test('a Step the plan did not have is shown in no Round', () {
+      final p = plan([warmup, PlanRepeat('x', 2, [rep(t100), recovery(t60)])]);
+      final steps = [
+        m(StepKind.warmup, 0, 300, 800),
+        m(StepKind.rep, 300, 400, 400), m(StepKind.recovery, 400, 460, 150),
+        m(StepKind.rep, 460, 560, 400), m(StepKind.recovery, 560, 620, 150),
+        m(StepKind.cooldown, 620, 900, 700), // the plan has no cool-down: the recorder added one after it
+      ];
+      final s = summarizeRun(Track(steps: steps), plan: p);
+      expect(rounds(s), [(1, 1, 2), (2, 3, 4)]);
+      expect(s.rows.length, 6);
+    });
+
+    test('a free Interval run (no plan) is flat', () {
+      final steps = [m(StepKind.warmup, 0, 300, 800), m(StepKind.rep, 300, 400, 400), m(StepKind.recovery, 400, 460, 150), m(StepKind.rep, 460, 560, 400)];
+      final s = summarizeRun(Track(steps: steps));
+      expect((s.rounds.length, s.rows.length), (0, 4));
+    });
+
+    test('the 27 Nov run with the 5-Round plan applied: Rounds 1 to 5 of 4 Steps after the warm-up', () {
+      final p = plan([warmup, PlanRepeat('x', 5, [rep(const StepTarget.time(120)), recovery(t60), rep(const StepTarget.time(30)), recovery(const StepTarget.time(180))])]);
+      final run = nov27();
+      final steps = applyPlan(run, p, 370);
+      final s = summarizeRun(Track(time: run.time, distance: run.distance, hr: run.hr, steps: steps), plan: p);
+      expect(rounds(s), [(1, 1, 4), (2, 5, 8), (3, 9, 12), (4, 13, 16), (5, 17, 20)]);
+      expect([for (final r in s.rounds) steps[r.first].startSec], [370, 760, 1150, 1540, 1930]); // 6:10, 12:40, 19:10, 25:40, 32:10
+    });
+  });
+
   group('splits and elevation', () {
     // A point every 10 s at 1 m/s for 2.5 km: altitude climbs 20 m over km 1, drops 10 m over km 2 and stays flat after.
     double altAt(double d) => d <= 1000 ? d / 50 : d <= 2000 ? 20 - (d - 1000) / 100 : 10;
