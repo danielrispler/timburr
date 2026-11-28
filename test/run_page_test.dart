@@ -55,6 +55,7 @@ void main() {
     expect(find.text('OpenStreetMap'), findsOneWidget);
     expect(find.text('Morning run'), findsOneWidget);
     expect(find.text('Moving time'), findsOneWidget);
+    expect(find.text('Walking time'), findsOneWidget);
     expect(find.text('km 1'), findsOneWidget);
     expect(find.text('Heart rate'), findsOneWidget);
     await close(tester);

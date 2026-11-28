@@ -198,7 +198,7 @@ class StepBar {
 
 /// What the Run page shows of a Run's track, built by [summarizeRun]: the page renders it and computes nothing itself.
 class RunSummary with HasKindTotals {
-  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.rounds, required this.splits, this.elevation, required this.laps, required this.bars, this.onTargetPct});
+  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.rounds, required this.splits, this.elevation, required this.laps, required this.bars, this.onTargetPct, this.walkingSec});
 
   /// The Steps chart: one bar per row, or per Lap on a Run with Laps and no Steps; empty with neither. On an Interval run, bar i is row i.
   final List<StepBar> bars;
@@ -235,6 +235,9 @@ class RunSummary with HasKindTotals {
 
   /// The share of the reps that were judged against a Target pace (see [StepRow.fit]) that were on target, in whole percent; null when none was.
   final int? onTargetPct;
+
+  /// Moving time slower than walking speed, stops left out ([walkingSec] in run_analysis.dart); null without time and distance.
+  final int? walkingSec;
 }
 
 /// The order the totals are shown in: the hard part first.
@@ -303,7 +306,8 @@ RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan}) {
       bars: rows.isEmpty ? _lapBars(track, laps) : [
         for (final r in rows) StepBar(startSec: r.step.startSec, sec: r.step.endSec - r.step.startSec, label: r.label, kind: r.kind, paceSecPerKm: r.paceSecPerKm, avgHr: r.avgHr),
       ],
-      onTargetPct: judged.isEmpty ? null : (100 * judged.where((f) => f == TargetFit.onTarget).length / judged.length).round());
+      onTargetPct: judged.isEmpty ? null : (100 * judged.where((f) => f == TargetFit.onTarget).length / judged.length).round(),
+      walkingSec: walkingSec(track));
 }
 
 /// [steps] grouped into the Rounds of [plan]'s Repeats: each Step matched to the plan as Last time matches them ([match], from [matchToPlan]),

@@ -438,4 +438,40 @@ void main() {
       expect([for (final x in s.splits) s.splitBar(x)], [closeTo(0.8, 1e-9), 1.0, closeTo(0.8, 1e-9)]);
     });
   });
+
+  group('Walking time', () {
+    /// A point every second, moving at each of [mps] meters per second for one second.
+    Track moving(List<double> mps) {
+      final d = <double>[0];
+      for (final v in mps) {
+        d.add(d.last + v);
+      }
+      return Track(time: [for (var t = 0; t < d.length; t++) t], distance: d);
+    }
+
+    List<double> secs(int n, double mps) => [for (var k = 0; k < n; k++) mps];
+
+    test('time moving slower than the walking speed counts; running does not', () {
+      // 60 s running at 3 m/s (10.8 km/h), 40 s walking at 1.4 m/s (5 km/h), 30 s running.
+      expect(summarizeRun(moving([...secs(60, 3), ...secs(40, 1.4), ...secs(30, 3)])).walkingSec, 40);
+    });
+
+    test('a stop that auto-pause removes from Moving time is not walking', () {
+      // 30 s walking, standing still 20 s at a crossing, 30 s walking, then running.
+      expect(summarizeRun(moving([...secs(30, 1.4), ...secs(20, 0), ...secs(30, 1.4), ...secs(60, 3)])).walkingSec, 60);
+    });
+
+    test('a slow moment too short to be a stop is walking', () {
+      // 3 s standing is under the 5 s auto-pause rule, so it stays in Moving time, and it is slower than walking speed.
+      expect(summarizeRun(moving([...secs(30, 3), ...secs(3, 0), ...secs(30, 3)])).walkingSec, 3);
+    });
+
+    test('a run without time and distance has no Walking time', () {
+      expect(summarizeRun(Track(time: [0, 10, 20])).walkingSec, isNull);
+    });
+
+    test("Daniel's 27 Nov run", () {
+      expect(summarizeRun(nov27()).walkingSec, 546);
+    });
+  });
 }

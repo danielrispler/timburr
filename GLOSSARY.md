@@ -56,6 +56,8 @@ _Avoid_: rest
 **Moving time**: the time spent moving during a Run, with pauses removed. A Run's duration and pace always mean moving time.
 _Avoid_: active time
 
+**Walking time**: the part of a Run's Moving time spent slower than about 7 km/h, so stops are never walking. Worked out from GPS speed, so it is an approximation, not Garmin's run/walk detection. It is a number on a Run, not Run/walk.
+
 **Elapsed time**: the clock time from a Run's start to its end, pauses included.
 
 **Best effort**: the fastest time for a standard distance (400 m, 1 km, 1 mile, 5 km, 10 km, half marathon) within any part of one Run.

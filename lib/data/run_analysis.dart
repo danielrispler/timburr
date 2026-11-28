@@ -126,27 +126,54 @@ double? elevationGain(Track t) => elevationOf(t)?.gain;
 const autoPauseSpeed = 0.5; // m/s
 const autoPauseSec = 5;
 
-/// Moving time in seconds: the track's duration minus every stretch slower than [autoPauseSpeed] that lasted [autoPauseSec] or more.
-/// Null when the track has no time and distance to judge by.
-int? autoPauseMovingSec(Track track) {
+/// Each stretch between two timed points of [track] as (seconds, m/s, stopped), in order. Stopped: part of a stretch slower than
+/// [autoPauseSpeed] that lasted [autoPauseSec] or more, the auto-pause rule. Null when the track has no time and distance to judge by.
+List<(int, double, bool)>? _stretches(Track track) {
   final t = withGpsDistance(track);
   final idx = timedIndices(t);
   if (idx.length < 2) return null;
   final time = t.time!, dist = t.distance!;
-  var paused = 0, slow = 0;
+  final out = <(int, double, bool)>[];
+  var slowFrom = 0, slow = 0;
+  void endSlow() {
+    if (slow >= autoPauseSec) {
+      for (var k = slowFrom; k < out.length; k++) {
+        out[k] = (out[k].$1, out[k].$2, true);
+      }
+    }
+    slow = 0;
+  }
   for (var k = 1; k < idx.length; k++) {
     final dt = time[idx[k]]! - time[idx[k - 1]]!;
     if (dt <= 0) continue;
-    if ((dist[idx[k]]! - dist[idx[k - 1]]!) / dt < autoPauseSpeed) {
+    final speed = (dist[idx[k]]! - dist[idx[k - 1]]!) / dt;
+    if (speed < autoPauseSpeed) {
+      if (slow == 0) slowFrom = out.length;
       slow += dt;
     } else {
-      if (slow >= autoPauseSec) paused += slow;
-      slow = 0;
+      endSlow();
     }
+    out.add((dt, speed, false));
   }
-  if (slow >= autoPauseSec) paused += slow;
-  return time[idx.last]! - time[idx.first]! - paused;
+  endSlow();
+  return out;
 }
+
+/// Moving time in seconds: the track's duration minus every stretch slower than [autoPauseSpeed] that lasted [autoPauseSec] or more.
+/// Null when the track has no time and distance to judge by.
+int? autoPauseMovingSec(Track track) {
+  final stretches = _stretches(track);
+  if (stretches == null) return null;
+  final t = withGpsDistance(track), idx = timedIndices(t);
+  return t.time![idx.last]! - t.time![idx.first]! - stretches.fold(0, (n, s) => n + (s.$3 ? s.$1 : 0));
+}
+
+/// Below this speed a Run counts as walking: about 7 km/h, a GPS approximation (Garmin tells walking by its accelerometer).
+const walkingSpeed = 7 / 3.6; // m/s
+
+/// Walking time in seconds: Moving time spent slower than [walkingSpeed], each stretch between two points judged by its own speed. Stops the
+/// auto-pause rule removes from Moving time are not walking. Null when the track has no time and distance to judge by.
+int? walkingSec(Track track) => _stretches(track)?.fold<int>(0, (n, s) => n + (!s.$3 && s.$2 < walkingSpeed ? s.$1 : 0));
 
 enum RunMetric { pace, hr, elevation }
 
