@@ -131,7 +131,8 @@ void main() {
   });
 
   /// An Interval run of warm-up, two rounds of rep 2:00 and recovery 1:00, and cool-down, at 3 m/s and 150 bpm, on its Run page.
-  Future<void> showInterval(WidgetTester tester) async {
+  /// [plan]: its copy of the plan; none is a free run.
+  Future<void> showInterval(WidgetTester tester, {IntervalPlan? plan}) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -142,7 +143,7 @@ void main() {
     final t = track();
     final steps = [m(StepKind.warmup, 0, 100), m(StepKind.rep, 100, 220), m(StepKind.recovery, 220, 280), m(StepKind.rep, 280, 400), m(StepKind.recovery, 400, 460), m(StepKind.cooldown, 460, 699)];
     final id = await tester.runAsync(() async => (await store.ingest(Recording(source: 'file', type: 'interval', start: DateTime(2026, 11, 10, 7), elapsedSec: 699, externalId: 'a', distanceKm: 2.1,
-        track: Track(time: t.time, distance: t.distance, lat: t.lat, lon: t.lon, hr: t.hr, steps: steps)))).id!);
+        plan: plan, track: Track(time: t.time, distance: t.distance, lat: t.lat, lon: t.lon, hr: t.hr, steps: steps)))).id!);
     await tester.pumpWidget(MaterialApp(home: RunPage(store: store, id: id!)));
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
     await tester.pump();
@@ -223,6 +224,27 @@ void main() {
     await close(tester);
     await show(tester, gps: true);
     expect(find.byKey(const Key('steps-chart')), findsNothing); // no Laps, no Steps: no chart
+    await close(tester);
+  });
+
+  testWidgets("each rep with a Target pace shows it and how far off it was, and the Reps total the on-target %; a free run shows neither", (tester) async {
+    // The reps run at 5:33 /km: 3 s off the first rep's 5:30, 13 s off the second's 5:20.
+    await showInterval(tester, plan: IntervalPlan(name: 'Two', items: [
+      const PlanStep('w', StepKind.warmup, null),
+      const PlanStep('r1', StepKind.rep, StepTarget.time(120), pace: 330),
+      const PlanStep('c', StepKind.recovery, StepTarget.time(60)),
+      const PlanStep('r2', StepKind.rep, StepTarget.time(120), pace: 320),
+      const PlanStep('c2', StepKind.recovery, StepTarget.time(60)),
+    ]));
+    expect(find.descendant(of: find.byKey(const Key('step-row-1')), matching: find.text('Target 5:30 /km · 3 s slow')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('step-row-3')), matching: find.text('Target 5:20 /km · 13 s slow')), findsOneWidget);
+    expect(find.textContaining('Target'), findsNWidgets(2)); // the recoveries and the warm-up have no Target pace
+    expect(find.textContaining('On target: 50% of reps'), findsOneWidget); // under the fastest rep
+    await close(tester);
+
+    await showInterval(tester);
+    expect(find.textContaining('Target'), findsNothing);
+    expect(find.textContaining('On target'), findsNothing);
     await close(tester);
   });
 

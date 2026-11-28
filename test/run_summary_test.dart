@@ -206,6 +206,70 @@ void main() {
       expect(summarizeRun(Track(time: [0, 60])).rows, isEmpty);
     });
 
+    group('Target pace', () {
+      // 3 × (a 240 /km rep, a 400 /km recovery, a 200 /km rep, a recovery with no Target pace), after an open warm-up.
+      final p = plan([
+        warmup,
+        PlanRepeat('x', 3, [
+          const PlanStep('a', StepKind.rep, StepTarget.time(240), pace: 240),
+          const PlanStep('c', StepKind.recovery, StepTarget.time(60), pace: 400),
+          const PlanStep('b', StepKind.rep, StepTarget.time(30), pace: 200),
+          const PlanStep('d', StepKind.recovery, StepTarget.time(60)),
+        ]),
+      ]);
+      StepMark s(StepKind k, int sec, double meters) => StepMark(k, 0, sec, sec, meters);
+      final steps = [
+        s(StepKind.warmup, 600, 1500),
+        s(StepKind.rep, 234, 1000), // 6 s/km fast
+        s(StepKind.recovery, 420, 1000), // 20 slow
+        s(StepKind.rep, 205, 1000), // 5 slow: the edge, on target
+        s(StepKind.recovery, 60, 150),
+        s(StepKind.rep, 1227, 5000), // 245.4 /km, shown as 4:05: on target
+        s(StepKind.recovery, 400, 1000), // on its Target pace
+        s(StepKind.rep, 411, 2000), // 205.5 /km, shown as 3:26: too slow
+        s(StepKind.recovery, 60, 150),
+        s(StepKind.rep, 240, 0), // no distance: no pace to judge
+        s(StepKind.recovery, 385, 1000), // 15 fast
+        s(StepKind.rep, 195, 1000), // 5 fast: the edge, on target
+        s(StepKind.recovery, 60, 150),
+        s(StepKind.rep, 200, 1000), // a 7th rep the plan does not have
+        s(StepKind.cooldown, 300, 900),
+      ];
+
+      test("each Step gets its planned Step's Target pace, matched in order by kind, and how far off it was, judged at ±5 s/km", () {
+        final r = summarizeRun(Track(steps: steps), plan: p).rows;
+        expect([for (final x in r) (x.label, x.targetPaceSecPerKm, x.paceDiffSecPerKm, x.fit)], [
+          ('Warm-up', null, null, null), // no Target pace: not judged
+          ('Rep 1', 240, -6, TargetFit.tooFast),
+          ('Recovery', 400, 20, TargetFit.tooSlow),
+          ('Rep 2', 200, 5, TargetFit.onTarget),
+          ('Recovery', null, null, null),
+          ('Rep 3', 240, 5, TargetFit.onTarget),
+          ('Recovery', 400, 0, TargetFit.onTarget),
+          ('Rep 4', 200, 6, TargetFit.tooSlow),
+          ('Recovery', null, null, null),
+          ('Rep 5', 240, null, null), // a Target pace but no pace
+          ('Recovery', 400, -15, TargetFit.tooFast),
+          ('Rep 6', 200, -5, TargetFit.onTarget),
+          ('Recovery', null, null, null),
+          ('Rep 7', null, null, null), // after the plan
+          ('Cool-down', null, null, null), // the plan has none
+        ]);
+      });
+
+      test('on-target %: the share of reps with a Target pace and a pace that landed within it; recoveries do not count', () {
+        expect(summarizeRun(Track(steps: steps), plan: p).onTargetPct, 60); // Reps 2, 3 and 6 of the 5 judged
+        final noTargets = plan([PlanRepeat('x', 3, [rep(const StepTarget.time(240)), recovery(const StepTarget.time(60))])]);
+        expect(summarizeRun(Track(steps: steps), plan: noTargets).onTargetPct, isNull); // nothing to judge
+      });
+
+      test('a free Interval run has no plan: no Target paces and no on-target %', () {
+        final free = summarizeRun(Track(steps: steps));
+        expect(free.rows.every((r) => r.targetPaceSecPerKm == null && r.paceDiffSecPerKm == null && r.fit == null), isTrue);
+        expect(free.onTargetPct, isNull);
+      });
+    });
+
     test("rep spans: each rep's start and end on the track's distance axis in km, between points too; none without distance", () {
       final steps = [m(StepKind.warmup, 0, 50, 150), m(StepKind.rep, 50, 250, 900), m(StepKind.recovery, 250, 280, 90), m(StepKind.rep, 280, 300, 60)];
       final track = Track(time: [0, 100, 200, 300], distance: [0, 300, 900, 1200], steps: steps); // 3 m/s, then 6, then 3

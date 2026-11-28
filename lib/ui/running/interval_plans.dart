@@ -7,7 +7,7 @@ import '../../data/db.dart';
 import '../../data/interval_store.dart';
 import '../../data/intervals.dart';
 import '../../data/hr_zones.dart' show effectiveMaxHr;
-import '../../data/run_summary.dart' show KindTotals, StepRow, summarizeRun;
+import '../../data/run_summary.dart' show KindTotals, StepRow, TargetFit, summarizeRun;
 import '../../data/track.dart';
 import '../cardio/max_hr.dart' show zoneColors;
 import '../cardio/run_page.dart';
@@ -787,7 +787,10 @@ class _StepsSectionState extends State<StepsSection> {
             dense: true,
             leading: SizedBox(width: 80, child: Text(kindName(t.kind), style: styleOf(t.kind))),
             title: Text('${t.count} · ${line(t)}', style: styleOf(t.kind)),
-            subtitle: t.kind == StepKind.rep && t.fastest != null ? Text('Fastest: ${stepLabel(StepKind.rep, rep: t.fastestNumber)} · ${formatPace(t.fastest!.paceSecPerKm!)} /km') : null,
+            subtitle: switch ([
+              if (t.kind == StepKind.rep && t.fastest != null) 'Fastest: ${stepLabel(StepKind.rep, rep: t.fastestNumber)} · ${formatPace(t.fastest!.paceSecPerKm!)} /km',
+              if (t.kind == StepKind.rep && summary.onTargetPct != null) 'On target: ${summary.onTargetPct}% of reps',
+            ]) { [] => null, final lines => Text(lines.join('\n')) },
             trailing: Text(t.avgHr == null ? '' : '${t.avgHr} bpm', style: styleOf(t.kind)),
           ),
       _StepCells(const ['Step', 'Time', 'Km', 'Pace', 'HR', 'Zone'], style: Theme.of(context).textTheme.labelSmall?.copyWith(color: grey)),
@@ -823,17 +826,30 @@ class _StepsSectionState extends State<StepsSection> {
         );
 }
 
-/// One line of the Steps table: Step, time, km, pace, HR, zone, each in its own column. The zone is coloured as on the HR zone bar.
+/// The colour of a Step's Target pace line: green on target, blue too fast, red too slow.
+const _fitColors = {TargetFit.onTarget: Color(0xFF66BB6A), TargetFit.tooFast: Color(0xFF4FC3F7), TargetFit.tooSlow: Color(0xFFE57373)};
+
+/// "Target 4:00 /km · 3 s slow", or null when the Step has no Target pace.
+String? _targetLine(StepRow r) => switch ((r.targetPaceSecPerKm, r.paceDiffSecPerKm)) {
+      (null, _) => null,
+      (final t?, null) => 'Target ${formatPace(t.toDouble())} /km',
+      (final t?, final d?) => 'Target ${formatPace(t.toDouble())} /km · ${d == 0 ? 'on pace' : '${d.abs()} s ${d < 0 ? 'fast' : 'slow'}'}',
+    };
+
+/// One line of the Steps table: Step, time, km, pace, HR, zone, each in its own column. The zone is coloured as on the HR zone bar. A Step with a
+/// Target pace has it below, coloured by how close the pace came.
 class _StepCells extends StatelessWidget {
-  const _StepCells(this.cells, {super.key, this.style, this.zone, this.indent = false});
+  const _StepCells(this.cells, {super.key, this.style, this.zone, this.indent = false, this.target, this.fit});
 
   _StepCells.of(StepRow r, {Key? key, TextStyle? style, bool indent = false})
       : this([r.label, formatDuration(r.sec), (r.meters / 1000).toStringAsFixed(2), r.paceSecPerKm == null ? '-' : formatPace(r.paceSecPerKm!), r.avgHr?.toString() ?? '', r.hrZone == null ? '' : 'Z${r.hrZone}'],
-            key: key, style: style, zone: r.hrZone, indent: indent);
+            key: key, style: style, zone: r.hrZone, indent: indent, target: _targetLine(r), fit: r.fit);
 
   final List<String> cells;
   final TextStyle? style;
   final int? zone;
+  final String? target;
+  final TargetFit? fit;
 
   /// A Step inside a Round, set in under its header.
   final bool indent;
@@ -843,14 +859,17 @@ class _StepCells extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: EdgeInsets.fromLTRB(indent ? 32 : 16, 8, 16, 8),
-        child: Row(children: [
-          for (final (i, c) in cells.indexed)
-            Expanded(
-              flex: _flex[i],
-              child: Text(c,
-                  textAlign: i == 0 ? TextAlign.start : TextAlign.end,
-                  style: i == cells.length - 1 && zone != null ? (style ?? const TextStyle()).copyWith(color: zoneColors[zone! - 1], fontWeight: FontWeight.w600) : style),
-            ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Row(children: [
+            for (final (i, c) in cells.indexed)
+              Expanded(
+                flex: _flex[i],
+                child: Text(c,
+                    textAlign: i == 0 ? TextAlign.start : TextAlign.end,
+                    style: i == cells.length - 1 && zone != null ? (style ?? const TextStyle()).copyWith(color: zoneColors[zone! - 1], fontWeight: FontWeight.w600) : style),
+              ),
+          ]),
+          if (target != null) Text(target!, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: _fitColors[fit], fontWeight: fit == null ? null : FontWeight.w600)),
         ]),
       );
 }

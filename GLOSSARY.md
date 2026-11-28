@@ -39,6 +39,8 @@ _Avoid_: block, set, loop
 
 **Target pace**: the pace Daniel means to run a Step at, set on the Step in its Interval plan.
 
+**On target**: a Step run within 5 s/km of its Target pace, either way. A Run's on-target % is the share of its reps with a Target pace that were on target.
+
 **Last time**: the pace Daniel actually ran a Step at in the newest Interval run of its plan that ran that Step, averaged over the Step's rounds. A Step whose kind or length has changed since has no Last time.
 
 **Rep**: a fast step of an Interval run.
