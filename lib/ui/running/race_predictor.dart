@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import '../../data/best_efforts.dart';
 import '../../data/cardio.dart';
 import '../../data/db.dart';
+import '../../data/pace_zones.dart';
 import '../../data/predictor.dart';
 import '../../data/route_match.dart';
+import '../cardio/pace_zones.dart';
 import '../cardio/run_page.dart';
 import '../core/series_chart.dart';
 import '../core/theme.dart';
@@ -37,16 +39,20 @@ class _RaceSectionState extends State<RaceSection> {
         StreamBuilder<List<Effort>>(
           stream: _efforts,
           builder: (context, snap) {
-            final p = predictRaces(snap.data ?? const <Effort>[], DateTime.now());
+            final efforts = snap.data ?? const <Effort>[], now = DateTime.now();
+            final p = predictRaces(efforts, now);
             if (p.isEmpty) return const SizedBox.shrink();
-            return TileGroup(title: 'Race predictions', children: [
-              for (final r in p)
-                ListTile(
-                  dense: true,
-                  title: Text(effortLabels[r.distanceM]!),
-                  subtitle: Text('From your ${effortLabels[r.fromDistanceM]} on ${MaterialLocalizations.of(context).formatShortDate(r.from.toLocal())}'),
-                  trailing: Text(formatDuration(r.seconds.round()), style: Theme.of(context).textTheme.titleMedium),
-                ),
+            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              TileGroup(title: 'Race predictions', children: [
+                for (final r in p)
+                  ListTile(
+                    dense: true,
+                    title: Text(effortLabels[r.distanceM]!),
+                    subtitle: Text('From your ${effortLabels[r.fromDistanceM]} on ${MaterialLocalizations.of(context).formatShortDate(r.from.toLocal())}'),
+                    trailing: Text(formatDuration(r.seconds.round()), style: Theme.of(context).textTheme.titleMedium),
+                  ),
+              ]),
+              PaceZoneTable(paceZonesAt(efforts, now)), // threshold pace is the 10 km prediction above
             ]);
           },
         ),

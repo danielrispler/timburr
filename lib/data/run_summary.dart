@@ -7,6 +7,7 @@ import 'cardio.dart' show formatPace;
 import 'grade_adjusted.dart';
 import 'hr_zones.dart';
 import 'intervals.dart';
+import 'pace_zones.dart';
 import 'run_analysis.dart';
 import 'track.dart';
 
@@ -199,7 +200,7 @@ class StepBar {
 
 /// What the Run page shows of a Run's track, built by [summarizeRun]: the page renders it and computes nothing itself.
 class RunSummary with HasKindTotals {
-  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.rounds, required this.splits, this.elevation, required this.laps, required this.bars, this.onTargetPct, this.walkingSec, this.flatWorth});
+  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.rounds, required this.splits, this.elevation, required this.laps, required this.bars, this.onTargetPct, this.walkingSec, this.flatWorth, this.paceZones, this.paceZoneSec});
 
   /// The Steps chart: one bar per row, or per Lap on a Run with Laps and no Steps; empty with neither. On an Interval run, bar i is row i.
   final List<StepBar> bars;
@@ -233,6 +234,12 @@ class RunSummary with HasKindTotals {
   /// The Rounds of the plan's Repeats, in running order, each over consecutive [rows]; rows in none are Steps outside a Repeat or Steps the plan
   /// did not have. Empty without a plan (a free Interval run is shown flat).
   final List<Round> rounds;
+
+  /// The pace zones in force when the Run started; null when there was no 10 km prediction then.
+  final PaceZones? paceZones;
+
+  /// Seconds in each pace zone, Zone 1 first ([paceZoneSeconds]); null without [paceZones] or without time and distance.
+  final List<double>? paceZoneSec;
 
   /// The share of the reps that were judged against a Target pace (see [StepRow.fit]) that were on target, in whole percent; null when none was.
   final int? onTargetPct;
@@ -285,8 +292,9 @@ List<String> stepLabels(List<StepMark> steps) {
 }
 
 /// The Run page summary of a Run with [track] (its points and its Steps as run). [maxHr]: the Max HR in force, for each Step's HR zone.
-/// [plan]: the Run's copy of its Interval plan, for each Step's Target pace and the Rounds; null for a free run.
-RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan}) {
+/// [plan]: the Run's copy of its Interval plan, for each Step's Target pace and the Rounds; null for a free run. [paceZones]: the pace zones in
+/// force at the Run's start ([paceZonesAt]), for the time in each zone.
+RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan, PaceZones? paceZones}) {
   final steps = track.steps ?? const <StepMark>[];
   final planned = plan?.steps ?? const <PlannedStep>[];
   final match = matchToPlan(planned, steps);
@@ -313,6 +321,8 @@ RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan}) {
       bars: rows.isEmpty ? _lapBars(track, laps) : [
         for (final r in rows) StepBar(startSec: r.step.startSec, sec: r.step.endSec - r.step.startSec, label: r.label, kind: r.kind, paceSecPerKm: r.paceSecPerKm, avgHr: r.avgHr),
       ],
+      paceZones: paceZones,
+      paceZoneSec: paceZones == null ? null : paceZoneSeconds(track, paceZones),
       onTargetPct: judged.isEmpty ? null : (100 * judged.where((f) => f == TargetFit.onTarget).length / judged.length).round(),
       walkingSec: walkingSec(track),
       flatWorth: switch (flatEquivalent(track)) { final eq? => eq.ratio(0, eq.lengthM), null => null });

@@ -7,12 +7,14 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../data/best_efforts.dart' show Effort;
 import '../../data/cardio.dart';
 import '../../data/db.dart';
 import '../../data/grade_adjusted.dart' show gradeAdjustedPaceSeries;
 import '../../data/hr_zones.dart';
 import '../../data/interval_store.dart' show offersApplyPlan, planOf;
 import '../../data/load.dart';
+import '../../data/pace_zones.dart';
 import '../../data/run_analysis.dart';
 import '../../data/run_summary.dart' show summarizeRun;
 import '../../data/settings.dart';
@@ -26,6 +28,7 @@ import '../running/shoes_screen.dart' show ShoePicker;
 import 'activity_timer.dart';
 import 'max_hr.dart';
 import 'cardio_form.dart';
+import 'pace_zones.dart';
 import 'run_efforts.dart';
 import 'steps_chart.dart';
 
@@ -101,6 +104,7 @@ class _RunBody extends StatefulWidget {
 class _RunBodyState extends State<_RunBody> {
   RunMetric _metric = RunMetric.pace;
   final _selected = ValueNotifier<int?>(null); // the Steps chart's tapped bar, highlighted in the Steps table or the Laps
+  late final Stream<List<Effort>> _efforts = widget.store.watchBestEfforts(); // for the pace zones in force at the Run's start
 
   @override
   void dispose() {
@@ -111,15 +115,18 @@ class _RunBodyState extends State<_RunBody> {
   @override
   Widget build(BuildContext context) => StreamBuilder<AppSetting?>(
         stream: widget.settings.watch(),
-        builder: (context, s) => _build(context, effectiveMaxHr(s.data?.maxHr, s.data?.birthYear, DateTime.now())),
+        builder: (context, s) => StreamBuilder<List<Effort>>(
+          stream: _efforts,
+          builder: (context, e) => _build(context, effectiveMaxHr(s.data?.maxHr, s.data?.birthYear, DateTime.now()), paceZonesAt(e.data ?? const [], widget.run.startedAt)),
+        ),
       );
 
-  /// The page at [maxHr], the Max HR in force.
-  Widget _build(BuildContext context, int maxHr) {
+  /// The page at [maxHr], the Max HR in force, and [paceZones], the pace zones in force at the Run's start.
+  Widget _build(BuildContext context, int maxHr, PaceZones? paceZones) {
     final c = widget.run, t = widget.track;
     final loc = MaterialLocalizations.of(context);
     final pace = paceSecPerKm(c.distanceKm, c.durationSec);
-    final summary = t == null ? null : summarizeRun(t, maxHr: maxHr, plan: planOf(c));
+    final summary = t == null ? null : summarizeRun(t, maxHr: maxHr, plan: planOf(c), paceZones: paceZones);
     final gap = pace == null ? null : summary?.gradeAdjustedPaceSecPerKm(pace);
     final splits = summary?.splits ?? const <KmSplit>[], elevation = summary?.elevation;
     String meters(double? m) => m == null ? '-' : '${m.round()} m';
@@ -171,6 +178,7 @@ class _RunBodyState extends State<_RunBody> {
             repSpansKm: metric == RunMetric.pace ? summary!.repSpansKm : const [], gap: metric == RunMetric.pace ? gradeAdjustedPaceSeries(t) : const []),
       ],
       ZoneBar(track: t, settings: widget.settings),
+      if (summary != null && splits.isNotEmpty) PaceZoneBar(zones: summary.paceZones, seconds: summary.paceZoneSec),
       if (splits.isNotEmpty) TileGroup(title: 'Splits', children: [
         for (final s in splits)
           ListTile(

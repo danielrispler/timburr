@@ -36,13 +36,18 @@ void main() {
     await tester.pump(const Duration(seconds: 1)); // drift closes its stream with a zero timer
   }
 
-  Future<void> show(WidgetTester tester, {required bool gps, bool hr = true, bool alt = false, List<int>? laps}) async {
+  /// [earlier5k]: a 5.1 km Run at 4 m/s 20 days before, whose 5 km Best effort sets the pace zones.
+  Future<void> show(WidgetTester tester, {required bool gps, bool hr = true, bool alt = false, List<int>? laps, bool earlier5k = false}) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final db = AppDb(NativeDatabase.memory());
     addTearDown(db.close);
     final store = CardioStore(db);
+    if (earlier5k) {
+      final far = Track(time: [for (var i = 0; i <= 1275; i++) i], distance: [for (var i = 0; i <= 1275; i++) i * 4.0]);
+      await tester.runAsync(() => store.ingest(Recording(source: 'file', type: 'run', start: DateTime(2026, 10, 21, 7), elapsedSec: 1275, externalId: 'b', distanceKm: 5.1, track: far)));
+    }
     final id = await tester.runAsync(() async => (await store.ingest(Recording(source: 'file', type: 'run', start: DateTime(2026, 11, 10, 7), elapsedSec: 699, externalId: 'a', distanceKm: 2.1, track: track(gps: gps, hr: hr, alt: alt, laps: laps)))).id!);
     await tester.pumpWidget(MaterialApp(home: RunPage(store: store, id: id!)));
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
@@ -119,6 +124,20 @@ void main() {
     expect(find.text('Heart rate zones'), findsNothing);
     expect(find.text('Relative Effort'), findsOneWidget);
     expect(find.text('35'), findsNothing); // no HR, no score
+    await close(tester);
+  });
+
+  testWidgets('a Run shows its time in pace zone from an earlier 5 km, or says why it has no pace zones', (tester) async {
+    await show(tester, gps: true, hr: false, earlier5k: true); // threshold 4:21 /km from 5 km in 20:50; 5:33 /km is Zone 2
+    expect(find.text('Pace zones'), findsOneWidget);
+    expect(find.text('Z6'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
+    expect(find.textContaining('Threshold 4:21 /km'), findsOneWidget);
+    await close(tester);
+    await show(tester, gps: true, hr: false);
+    expect(find.text('Pace zones'), findsOneWidget);
+    expect(find.textContaining('No pace zones for this Run.'), findsOneWidget);
+    expect(find.text('Z6'), findsNothing);
     await close(tester);
   });
 
