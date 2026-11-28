@@ -273,6 +273,21 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('with pace zones, each split shows its zone and a tapped bar adds its zone to the header; without, neither', (tester) async {
+    Finder splitZone(String split) => find.descendant(of: find.ancestor(of: find.text(split), matching: find.byType(ListTile)), matching: find.byKey(const Key('split-zone')));
+    await show(tester, gps: true, earlier5k: true, laps: [200, 450]); // threshold 4:21 /km; 5:33 /km is Zone 2
+    expect(tester.widget<Text>(find.descendant(of: splitZone('km 1'), matching: find.byType(Text))).data, 'Z2');
+    expect(splitZone('km 2'), findsOneWidget);
+    await tapChart(tester, 300, 699);
+    expect(find.text('Lap 2 · 5:33 /km · Zone 2 · Endurance · 150 bpm'), findsOneWidget);
+    await close(tester);
+    await show(tester, gps: true, laps: [200, 450]);
+    expect(splitZone('km 1'), findsNothing);
+    await tapChart(tester, 300, 699);
+    expect(find.text('Lap 2 · 5:33 /km · 150 bpm'), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets("each rep with a Target pace shows it and how far off it was, and the Reps total the on-target %; a free run shows neither", (tester) async {
     // The reps run at 5:33 /km: 3 s off the first rep's 5:30, 13 s off the second's 5:20.
     await showInterval(tester, plan: IntervalPlan(name: 'Two', items: [
