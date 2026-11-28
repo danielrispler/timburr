@@ -24,6 +24,21 @@ bool canApplyPlan(IntervalPlan plan) {
 bool canApplyPlanTo(Track track, {bool applied = false}) =>
     timedIndices(withGpsDistance(track)).length >= 2 && (applied || (track.steps?.length ?? 0) <= 1);
 
+/// The distance in meters on [t] [sec] seconds in, interpolated between the two [idx] points (from [timedIndices]) around it; the first or last
+/// point's distance outside them.
+double _distAt(Track t, List<int> idx, double sec) {
+  final time = t.time!, dist = t.distance!;
+  if (sec <= time[idx.first]!) return dist[idx.first]!;
+  for (var k = 1; k < idx.length; k++) {
+    final i = idx[k], p = idx[k - 1];
+    if (time[i]! >= sec) {
+      final span = time[i]! - time[p]!;
+      return span <= 0 ? dist[i]! : dist[p]! + (dist[i]! - dist[p]!) * (sec - time[p]!) / span;
+    }
+  }
+  return dist[idx.last]!;
+}
+
 /// A gap between two points longer than this, with no running across it, is a pause: a recording keeps no points while paused.
 const pauseGapSec = 10;
 
@@ -37,17 +52,7 @@ List<StepMark> applyPlan(Track track, IntervalPlan plan, int warmupEndSec) {
   if (idx.length < 2) return const [];
   final time = t.time!, dist = t.distance!;
   final end = time[idx.last]!.toDouble();
-  double distAt(double sec) {
-    if (sec <= time[idx.first]!) return dist[idx.first]!;
-    for (var k = 1; k < idx.length; k++) {
-      final i = idx[k], p = idx[k - 1];
-      if (time[i]! >= sec) {
-        final span = time[i]! - time[p]!;
-        return span <= 0 ? dist[i]! : dist[p]! + (dist[i]! - dist[p]!) * (sec - time[p]!) / span;
-      }
-    }
-    return dist[idx.last]!;
-  }
+  double distAt(double sec) => _distAt(t, idx, sec);
 
   // Daniel's pauses: a recording keeps no points while paused and adds no distance over one.
   final pauses = <(double, double)>[];
@@ -123,10 +128,14 @@ class KindTotals {
 
 /// What the Run page summary shows, built by [summarizeRun]. Later fields (rows, Rounds, bars, splits…) are added here beside [totals].
 class RunSummary {
-  const RunSummary({required this.totals});
+  const RunSummary({required this.totals, required this.repSpansKm});
 
   /// One entry per Step kind the Run has, in the order Reps, Recovery, Warm-up, Cool-down; empty without Steps.
   final List<KindTotals> totals;
+
+  /// Where each rep starts and ends on the Run page chart's distance axis, in km, in running order: the pace chart shades them. Empty without
+  /// reps or without time and distance on the track.
+  final List<(double, double)> repSpansKm;
 
   KindTotals? totalsOf(StepKind kind) => totals.where((t) => t.kind == kind).firstOrNull;
 }
@@ -170,5 +179,16 @@ RunSummary summarizeRun(Track track) {
         fastestNumber: fastestNumber);
   }
 
-  return RunSummary(totals: [for (final k in _totalsOrder) ?totals(k)]);
+  return RunSummary(totals: [for (final k in _totalsOrder) ?totals(k)], repSpansKm: _repSpansKm(track, steps));
+}
+
+/// [steps]' reps as (start, end) km on [track]'s distance, the axis [chartSeries] draws on.
+List<(double, double)> _repSpansKm(Track track, List<StepMark> steps) {
+  final t = withGpsDistance(track);
+  final idx = timedIndices(t);
+  if (idx.length < 2) return const [];
+  return [
+    for (final s in steps)
+      if (s.kind == StepKind.rep) (_distAt(t, idx, s.startSec.toDouble()) / 1000, _distAt(t, idx, s.endSec.toDouble()) / 1000),
+  ];
 }
