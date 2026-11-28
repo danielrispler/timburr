@@ -142,6 +142,7 @@ class _RunBodyState extends State<_RunBody> {
           _Stat('Pace', pace == null ? '-' : '${formatPace(pace)} /km'),
           _Stat('Avg HR', c.avgHr?.toString() ?? '-'),
           _Stat('Max HR', c.maxHr?.toString() ?? '-'),
+          _Stat('Avg cadence', c.avgCadence == null ? '-' : '${c.avgCadence!.round()} spm'),
           if (runLoad(c, t, maxHr) case final load) _Stat('Relative Effort', load.estimated ? '-' : load.effort.round().toString()), // no HR, no score
           _Stat('Elevation gain', meters(c.elevationGainM)),
           _Stat('Descent', meters(elevation?.descent)),

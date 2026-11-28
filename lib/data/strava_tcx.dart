@@ -18,7 +18,7 @@ ParsedFile parseStravaTcx(String fileName, String xml) {
   String? text(XmlElement e, String tag) => e.getElement(tag)?.innerText.trim();
 
   // Strava restarts the trackpoint distance in every lap; the track runs on from the previous lap's end.
-  final time = <DateTime>[], dist = <double?>[], lat = <double?>[], lon = <double?>[], alt = <double?>[], hr = <int?>[];
+  final time = <DateTime>[], dist = <double?>[], lat = <double?>[], lon = <double?>[], alt = <double?>[], hr = <int?>[], cad = <double?>[];
   final lapStarts = <DateTime>[];
   var offset = 0.0;
   for (final lap in activity.findElements('Lap')) {
@@ -36,7 +36,9 @@ ParsedFile parseStravaTcx(String fileName, String xml) {
       alt.add(double.tryParse(text(tp, 'AltitudeMeters') ?? ''));
       final v = tp.getElement('HeartRateBpm')?.getElement('Value')?.innerText.trim();
       hr.add(v == null ? null : double.tryParse(v)?.round());
-      // #101: cadence would be read here, from <Cadence> or the TPX extension's <RunCadence>.
+      // Cadence is per foot (strides a minute) in TCX, in <Cadence> or the TPX extension's <RunCadence>; a Run shows steps a minute.
+      final c = double.tryParse(tp.descendantElements.where((e) => e.localName == 'RunCadence' || e.localName == 'Cadence').firstOrNull?.innerText.trim() ?? '');
+      cad.add(c == null || c <= 0 ? null : c * 2);
       if (d != null && d > lapEnd) lapEnd = d;
     }
     // A lap starts at its StartTime, else at its first point.
@@ -45,5 +47,5 @@ ParsedFile parseStravaTcx(String fileName, String xml) {
     offset += double.tryParse(text(lap, 'DistanceMeters') ?? '') ?? lapEnd;
   }
   return buildRunFile(name, text(activity, 'Id') ?? name,
-      time: time, dist: dist, lat: lat, lon: lon, alt: alt, hr: hr, distanceM: offset, lapStarts: lapStarts);
+      time: time, dist: dist, lat: lat, lon: lon, alt: alt, hr: hr, cad: cad, distanceM: offset, lapStarts: lapStarts);
 }
