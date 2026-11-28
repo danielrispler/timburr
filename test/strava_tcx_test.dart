@@ -55,6 +55,20 @@ void main() {
     expect(r.track!.time!.last, 129);
   });
 
+  test('each lap after the first starts a Lap mark, at its start on the track clock', () {
+    final r = parseStravaTcx(run, tcx([points(60), points(60, t0: 70), points(30, t0: 130)])).recording!;
+    expect(r.track!.laps, [70, 130]);
+  });
+
+  test("a Lap mark is at the lap's StartTime, even when its first point comes later", () {
+    final xml = tcx([points(60), points(60, t0: 70)]).replaceFirst('StartTime="2026-11-16T18:01:10.000Z"', 'StartTime="2026-11-16T18:01:05.000Z"');
+    expect(parseStravaTcx(run, xml).recording!.track!.laps, [65]);
+  });
+
+  test('a one-lap file has no Lap marks', () {
+    expect(parseStravaTcx(run, tcx([points(60)])).recording!.track!.laps, isNull);
+  });
+
   test('type labels', () {
     String type(String label) => parseStravaTcx('2026-11-16T20_00_00+02_00_PT8M48S_$label.tcx', tcx([points(60)])).recording!.type;
     expect(type('ריצה'), 'run');

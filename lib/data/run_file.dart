@@ -21,8 +21,10 @@ int? _movingFromName(RegExpMatch m) {
 }
 
 /// Turns parsed points into a [Recording] (source `file`) using the Strava file-name rules, shared by the TCX and GPX readers. [distanceM] is the total.
+/// [lapStarts] are the file's lap starts; each one inside the track after its start becomes a Lap mark.
 ParsedFile buildRunFile(String fileName, String externalId,
-    {required List<DateTime> time, required List<double?> dist, required List<double?> lat, required List<double?> lon, required List<double?> alt, required List<int?> hr, required double distanceM}) {
+    {required List<DateTime> time, required List<double?> dist, required List<double?> lat, required List<double?> lon, required List<double?> alt, required List<int?> hr, required double distanceM,
+    List<DateTime> lapStarts = const []}) {
   final name = fileName.split('/').last;
   final warnings = <String>[];
   if (time.isEmpty) return ParsedFile(name, skipReason: 'No track points');
@@ -59,6 +61,11 @@ ParsedFile buildRunFile(String fileName, String externalId,
     warnings.add(positioned == 0 ? 'No GPS, so no route' : 'Only $positioned GPS points, so no route');
   }
   final hrs = [for (final v in hr) ?v];
+  final laps = <int>[];
+  for (final l in lapStarts) {
+    final sec = l.difference(start).inSeconds;
+    if (sec > 0 && sec < elapsed && (laps.isEmpty || sec > laps.last)) laps.add(sec);
+  }
   final track = Track(
     time: [for (final t in time) t.difference(start).inSeconds],
     distance: dist,
@@ -66,6 +73,7 @@ ParsedFile buildRunFile(String fileName, String externalId,
     lon: hasRoute ? lon : null,
     altitude: alt.any((v) => v != null) ? alt : null,
     hr: hrs.isEmpty ? null : hr,
+    laps: laps.isEmpty ? null : laps,
   );
   return ParsedFile(name,
       warnings: warnings,
