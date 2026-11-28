@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timburr/data/catalog.dart' show libraryRowId;
 import 'package:timburr/data/db.dart';
+import 'package:timburr/data/error_log.dart';
 import 'package:timburr/data/sync.dart';
 import 'package:timburr/data/track.dart';
 
@@ -12,6 +15,7 @@ class FakeRemote implements Remote {
   final upserts = <String>[];
   final failOn = <String>{};
   final rejectIds = <String>{};
+  final unreachable = <String>{}; // tables whose requests fail like Android cutting a backgrounded app's network
   Future<void> Function(String table)? onPage;
   Future<void> Function(String table)? onUpsert;
   var _clock = DateTime.utc(2026, 10, 24);
@@ -20,6 +24,7 @@ class FakeRemote implements Remote {
   Future<void> upsert(String table, List<Map<String, Object?>> rows) async {
     if (failOn.contains(table)) throw Exception('boom $table');
     if (rows.any((r) => rejectIds.contains(r['id']))) throw Exception('rejected');
+    if (unreachable.contains(table)) throw const SocketException('Failed host lookup', osError: OSError('No address associated with hostname', 7));
     upserts.add(table);
     await onUpsert?.call(table);
     final t = tables.putIfAbsent(table, () => {});
@@ -35,6 +40,7 @@ class FakeRemote implements Remote {
 
   @override
   Future<List<Map<String, Object?>>> changedSince(String table, DateTime? since, String? afterId, int limit) async {
+    if (unreachable.contains(table)) throw const SocketException('Failed host lookup', osError: OSError('No address associated with hostname', 7));
     if (failOn.contains(table)) throw Exception('boom $table');
     await onPage?.call(table);
     int cmp(Map<String, Object?> r) {
@@ -247,6 +253,51 @@ void main() {
     await engine.sync();
     expect(engine.error.value, isNull);
     expect(await engine.pending(), 0);
+  });
+
+  // Android blocks a backgrounded app's network while a sync it started on screen is still running.
+  test('losing the network mid-sync reads as offline, not an error, and logs nothing', () async {
+    final log = ErrorLog(db, os: 'test');
+    engine = SyncEngine(db, remote, errors: log, pageSize: 2, chunkSize: 2);
+    await seedWorkout(db);
+    remote.unreachable.add('sets'); // the sets push fails, which ends the sync before any pull
+    await engine.sync();
+    expect(engine.error.value, isNull);
+    expect(engine.offline.value, isTrue);
+    expect(await db.select(db.errorLogs).get(), isEmpty);
+    expect(remote.tables['app_errors'], isNull); // the end of a sync pushes the log, so check the server too
+    expect(await engine.pending(), 3); // the sets stay dirty, not rejected one by one
+
+    remote.unreachable.clear();
+    await engine.sync();
+    expect(engine.offline.value, isFalse);
+    expect(await engine.pending(), 0);
+  });
+
+  test('losing the network during a pull reads as offline', () async {
+    final log = ErrorLog(db, os: 'test');
+    engine = SyncEngine(db, remote, errors: log);
+    await seedWorkout(db);
+    remote.unreachable.add('routines'); // nothing dirty there, so only its pull fails
+    await engine.sync();
+    expect(engine.error.value, isNull);
+    expect(engine.offline.value, isTrue);
+    expect(await db.select(db.errorLogs).get(), isEmpty);
+    expect(remote.tables['app_errors'], isNull); // the end of a sync pushes the log, so check the server too
+  });
+
+  test('losing the network while retrying a failed chunk row by row stops the retry', () async {
+    final log = ErrorLog(db, os: 'test');
+    engine = SyncEngine(db, remote, errors: log, chunkSize: 2);
+    await seedWorkout(db);
+    remote.rejectIds.add('s1'); // the chunk [s0, s1] fails, then s0 alone hits the dead network
+    remote.unreachable.add('sets');
+    await engine.sync();
+    expect(engine.error.value, isNull);
+    expect(engine.offline.value, isTrue);
+    expect(await db.select(db.errorLogs).get(), isEmpty);
+    expect(remote.tables['app_errors'], isNull); // s0 stopped the retry, so s1 was never tried or reported
+    expect(await engine.pending(), 3);
   });
 
   test('a rejected row is skipped and reported; the rest sync', () async {
