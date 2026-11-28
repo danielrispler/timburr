@@ -197,6 +197,17 @@ String stepLabel(StepKind kind, {int? rep}) => switch (kind) {
 /// The Target paces a Step can have, in seconds per km: 2:00 to 20:00.
 bool isTargetPace(int secPerKm) => secPerKm >= 120 && secPerKm <= 1200;
 
+/// Which of [planned] (a plan's [IntervalPlan.steps]) each of [marks] (its Steps as run) ran, as an index into [planned], one per mark: each mark
+/// goes to the next planned step of its kind. Null when nothing of its kind is left: a step after the plan, or one the plan does not have.
+/// Last time, the Steps table's Target paces and the Rounds all match this way.
+List<int?> matchToPlan(List<PlannedStep> planned, List<StepMark> marks) {
+  var next = 0; // the first planned step not yet matched
+  return [
+    for (final m in marks)
+      if (planned.indexWhere((p) => p.kind == m.kind, next) case final j) j < 0 ? null : (next = j + 1) - 1,
+  ];
+}
+
 /// A Step's Last time: the pace it was run at, and the kind and length it had then.
 class LastTime {
   const LastTime(this.kind, this.target, this.paceSecPerKm);
@@ -219,16 +230,9 @@ Map<String, LastTime> lastTimes(Iterable<(IntervalPlan, List<StepMark>)> newestF
   for (final (plan, marks) in newestFirst) {
     final planned = plan.steps;
     final sec = <String, int>{}, meters = <String, double>{}, step = <String, PlanStep>{};
-    var next = 0; // the first planned step not yet matched
-    for (var i = 0; i < marks.length; i++) {
-      final m = marks[i];
-      var j = next;
-      while (j < planned.length && planned[j].kind != m.kind) {
-        j++;
-      }
-      if (j == planned.length) continue; // nothing left of its kind: a step after the plan, or one the plan does not have
-      next = j + 1;
-      final s = planned[j].step;
+    for (final (i, j) in matchToPlan(planned, marks).indexed) {
+      if (j == null) continue;
+      final m = marks[i], s = planned[j].step;
       final whole = i < marks.length - 1 || (j == planned.length - 1 && s.kind == StepKind.cooldown);
       if (!whole || out.containsKey(s.id)) continue;
       sec[s.id] = (sec[s.id] ?? 0) + m.sec;

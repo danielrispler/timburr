@@ -127,9 +127,16 @@ class KindTotals {
   final int? fastestNumber;
 }
 
-/// One Step as the Steps table shows it: its label ("Rep 3"), its time, distance and pace, its average HR and that HR's zone.
+/// A Step is on target when its pace, in whole seconds as shown, is within this many seconds per km of its Target pace, either way.
+const onTargetToleranceSecPerKm = 5;
+
+/// How a Step's pace compared with its Target pace.
+enum TargetFit { onTarget, tooFast, tooSlow }
+
+/// One Step as the Steps table shows it: its label ("Rep 3"), its time, distance and pace, its average HR and that HR's zone, and its Target
+/// pace with how far off it was.
 class StepRow {
-  const StepRow(this.step, {required this.label, this.avgHr, this.hrZone});
+  const StepRow(this.step, {required this.label, this.avgHr, this.hrZone, this.targetPaceSecPerKm});
 
   final StepMark step;
   final String label;
@@ -140,6 +147,19 @@ class StepRow {
   /// The HR zone, 1 to 5, of [avgHr] at the Max HR in force; null without [avgHr] or without a Max HR.
   final int? hrZone;
 
+  /// The Target pace of the planned Step it ran, in seconds per km; null on a free run, or when that Step has none or the plan has no such Step.
+  final int? targetPaceSecPerKm;
+
+  /// The pace in whole seconds per km, as shown, minus [targetPaceSecPerKm]: positive is slower. Null without either.
+  int? get paceDiffSecPerKm => switch ((paceSecPerKm, targetPaceSecPerKm)) { (final p?, final t?) => p.round() - t, _ => null };
+
+  /// Null when [paceDiffSecPerKm] is: the Step is not judged.
+  TargetFit? get fit => switch (paceDiffSecPerKm) {
+        null => null,
+        final d when d.abs() <= onTargetToleranceSecPerKm => TargetFit.onTarget,
+        final d => d < 0 ? TargetFit.tooFast : TargetFit.tooSlow,
+      };
+
   StepKind get kind => step.kind;
   int get sec => step.sec;
   double get meters => step.meters;
@@ -148,7 +168,7 @@ class StepRow {
 
 /// What the Run page summary shows, built by [summarizeRun]. Later fields (Rounds, bars, splits…) are added here beside [totals].
 class RunSummary {
-  const RunSummary({required this.totals, required this.rows, required this.repSpansKm});
+  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, this.onTargetPct});
 
   /// One entry per Step kind the Run has, in the order Reps, Recovery, Warm-up, Cool-down; empty without Steps.
   final List<KindTotals> totals;
@@ -160,6 +180,9 @@ class RunSummary {
   /// reps or without time and distance on the track.
   final List<(double, double)> repSpansKm;
 
+  /// The share of the reps that were judged against a Target pace (see [StepRow.fit]) that were on target, in whole percent; null when none was.
+  final int? onTargetPct;
+
   KindTotals? totalsOf(StepKind kind) => totals.where((t) => t.kind == kind).firstOrNull;
 }
 
@@ -167,7 +190,8 @@ class RunSummary {
 const _totalsOrder = [StepKind.rep, StepKind.recovery, StepKind.warmup, StepKind.cooldown];
 
 /// The Run page summary of a Run with [track] (its points and its Steps as run). [maxHr]: the Max HR in force, for each Step's HR zone.
-RunSummary summarizeRun(Track track, {int? maxHr}) {
+/// [plan]: the Run's copy of its Interval plan, for each Step's Target pace; null for a free run.
+RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan}) {
   final steps = track.steps ?? const <StepMark>[];
   final time = track.time, hr = track.hr;
   KindTotals? totals(StepKind kind) {
@@ -202,13 +226,24 @@ RunSummary summarizeRun(Track track, {int? maxHr}) {
         fastestNumber: fastestNumber);
   }
 
+  final planned = plan?.steps ?? const <PlannedStep>[];
+  final match = matchToPlan(planned, steps);
   var rep = 0;
   final rows = [
-    for (final s in steps)
+    for (final (i, s) in steps.indexed)
       if (stepAvgHr(track, s) case final hr)
-        StepRow(s, label: stepLabel(s.kind, rep: s.kind == StepKind.rep ? ++rep : null), avgHr: hr, hrZone: hr == null || maxHr == null ? null : zoneOf(hr, maxHr)),
+        StepRow(s,
+            label: stepLabel(s.kind, rep: s.kind == StepKind.rep ? ++rep : null),
+            avgHr: hr,
+            hrZone: hr == null || maxHr == null ? null : zoneOf(hr, maxHr),
+            targetPaceSecPerKm: match[i] == null ? null : planned[match[i]!].step.pace),
   ];
-  return RunSummary(totals: [for (final k in _totalsOrder) ?totals(k)], rows: rows, repSpansKm: _repSpansKm(track, steps));
+  final judged = [for (final r in rows) if (r.kind == StepKind.rep && r.fit != null) r.fit];
+  return RunSummary(
+      totals: [for (final k in _totalsOrder) ?totals(k)],
+      rows: rows,
+      repSpansKm: _repSpansKm(track, steps),
+      onTargetPct: judged.isEmpty ? null : (100 * judged.where((f) => f == TargetFit.onTarget).length / judged.length).round());
 }
 
 /// [steps]' reps as (start, end) km on [track]'s distance, the axis [chartSeries] draws on.
