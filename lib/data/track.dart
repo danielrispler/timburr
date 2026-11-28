@@ -32,6 +32,10 @@ class Track {
 
   int get length => [time, distance, lat, lon, altitude, hr, cadence].map((c) => c?.length ?? 0).fold(0, (a, b) => a > b ? a : b);
 
+  /// This track with the columns given replaced; a column left out (or given null) stays.
+  Track copyWith({List<int?>? time, List<double?>? distance, List<int>? laps, List<StepMark>? steps}) => Track(
+      time: time ?? this.time, distance: distance ?? this.distance, lat: lat, lon: lon, altitude: altitude, hr: hr, cadence: cadence, laps: laps ?? this.laps, steps: steps ?? this.steps);
+
   String encode() {
     final cols = {'t': time, 'd': distance, 'lat': lat, 'lon': lon, 'alt': altitude, 'hr': hr, 'cad': cadence, 'lap': laps, 'iv': steps?.map((s) => s.toJson()).toList()};
     return base64.encode(gzip.encode(utf8.encode(jsonEncode({for (final e in cols.entries) if (e.value != null) e.key: e.value}))));
@@ -84,7 +88,7 @@ Track withGpsDistance(Track t) {
   final gps = last == null ? 0.0 : dist[last]!;
   if (positioned < 2 || gps <= 0) return t;
   final scale = total / gps;
-  return Track(time: time, distance: [for (final d in dist) d == null ? null : d * scale], lat: lat, lon: lon, altitude: t.altitude, hr: t.hr, cadence: t.cadence, laps: t.laps, steps: t.steps);
+  return t.copyWith(distance: [for (final d in dist) d == null ? null : d * scale]);
 }
 
 /// [base] with every column it lacks filled from [other], matched by nearest absolute time within [toleranceSec]. A column [base] has is never touched.
@@ -143,4 +147,4 @@ List<int?>? _fillGaps(List<int?>? base, List<int?>? other) {
 /// [t] with its times moved [seconds] later.
 Track shiftedBy(Track t, int seconds) => seconds == 0
     ? t
-    : Track(time: t.time?.map((v) => v == null ? null : v + seconds).toList(), distance: t.distance, lat: t.lat, lon: t.lon, altitude: t.altitude, hr: t.hr, cadence: t.cadence, laps: t.laps?.map((l) => l + seconds).toList(), steps: t.steps?.map((s) => s.shifted(seconds)).toList());
+    : t.copyWith(time: t.time?.map((v) => v == null ? null : v + seconds).toList(), laps: t.laps?.map((l) => l + seconds).toList(), steps: t.steps?.map((s) => s.shifted(seconds)).toList());

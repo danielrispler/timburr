@@ -283,7 +283,7 @@ class CardioStore {
   /// other column of the track stays.
   Future<void> replaceSteps(String id, List<StepMark> steps) async {
     final t = (await _storedTrack(id))!;
-    await _saveTrack(id, Track(time: t.time, distance: t.distance, lat: t.lat, lon: t.lon, altitude: t.altitude, hr: t.hr, cadence: t.cadence, laps: t.laps, steps: steps));
+    await _saveTrack(id, t.copyWith(steps: steps));
     final c = await watch(id).first;
     if (!c.editedFields.contains(appliedStepsField)) await _db.save(_db.cardio, {..._columns(c), 'edited_fields': [...c.editedFields, appliedStepsField]});
   }
