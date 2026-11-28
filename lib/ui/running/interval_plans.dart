@@ -5,9 +5,10 @@ import '../../data/cardio.dart';
 import '../../data/db.dart';
 import '../../data/interval_store.dart';
 import '../../data/intervals.dart';
-import '../../data/run_analysis.dart' show stepAvgHr;
-import '../../data/run_summary.dart' show summarizeRun;
+import '../../data/hr_zones.dart' show effectiveMaxHr;
+import '../../data/run_summary.dart' show StepRow, summarizeRun;
 import '../../data/track.dart';
+import '../cardio/max_hr.dart' show zoneColors;
 import '../cardio/run_page.dart';
 import '../core/series_chart.dart';
 import '../core/theme.dart';
@@ -703,14 +704,28 @@ class PlanHistoryPage extends StatelessWidget {
   }
 }
 
-/// An Interval run's steps on its Run page: distance, time, pace and average heart rate of each; everything but the reps is greyed.
-/// A free one that has no plan yet offers Save as plan; one run to a plan links to its history.
-class StepsSection extends StatelessWidget {
+/// Which Steps the Steps table shows.
+enum StepFilter { all, reps, recoveries }
+
+/// An Interval run's Steps on its Run page: the totals of each Step kind, then a table of the Steps (time, distance, pace, average HR and its
+/// zone), filtered to All, Reps or Recoveries. Reps are bold, the other Steps grey. A free one that has no plan yet offers Save as plan; one run
+/// to a plan links to its history.
+class StepsSection extends StatefulWidget {
   const StepsSection({super.key, required this.store, required this.run, required this.track});
 
   final CardioStore store;
   final CardioData run;
   final Track track;
+
+  @override
+  State<StepsSection> createState() => _StepsSectionState();
+}
+
+class _StepsSectionState extends State<StepsSection> {
+  var _filter = StepFilter.all;
+
+  CardioStore get store => widget.store;
+  CardioData get run => widget.run;
 
   Future<void> _saveAsPlan(BuildContext context) async {
     final name = TextEditingController(text: 'My intervals');
@@ -730,38 +745,45 @@ class StepsSection extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final steps = track.steps ?? const <StepMark>[];
-    if (steps.isEmpty) return const SizedBox.shrink();
+  Widget build(BuildContext context) => StreamBuilder<AppSetting?>(
+        stream: store.settings.watch(),
+        builder: (context, snap) => _build(context, effectiveMaxHr(snap.data?.maxHr, snap.data?.birthYear, DateTime.now())),
+      );
+
+  Widget _build(BuildContext context, int maxHr) {
+    final summary = summarizeRun(widget.track, maxHr: maxHr);
+    if (summary.rows.isEmpty) return const SizedBox.shrink();
     final grey = Theme.of(context).disabledColor;
     final planId = run.intervalPlanId;
-    final summary = summarizeRun(track);
-    var rep = 0;
+    bool shown(StepKind k) => switch (_filter) { StepFilter.all => true, StepFilter.reps => k == StepKind.rep, StepFilter.recoveries => k == StepKind.recovery };
+    TextStyle? styleOf(StepKind k) => k == StepKind.rep ? const TextStyle(fontWeight: FontWeight.w600) : TextStyle(color: grey);
     return TileGroup(title: 'Steps', children: [
+      Padding(
+        padding: const EdgeInsets.all(8),
+        child: SegmentedButton<StepFilter>(
+          key: const Key('steps-filter'),
+          showSelectedIcon: false,
+          segments: [
+            const ButtonSegment(value: StepFilter.all, label: Text('All')),
+            ButtonSegment(value: StepFilter.reps, label: const Text('Reps'), enabled: summary.totalsOf(StepKind.rep) != null),
+            ButtonSegment(value: StepFilter.recoveries, label: const Text('Recoveries'), enabled: summary.totalsOf(StepKind.recovery) != null),
+          ],
+          selected: {_filter},
+          onSelectionChanged: (s) => setState(() => _filter = s.single),
+        ),
+      ),
       for (final t in summary.totals)
-        () {
-          final style = t.kind == StepKind.rep ? const TextStyle(fontWeight: FontWeight.w600) : TextStyle(color: grey);
-          return ListTile(
+        if (shown(t.kind))
+          ListTile(
             dense: true,
-            leading: SizedBox(width: 80, child: Text(switch (t.kind) { StepKind.rep => 'Reps', StepKind.recovery => 'Recoveries', final k => stepLabel(k) }, style: style)),
-            title: Text('${t.count} · ${(t.meters / 1000).toStringAsFixed(2)} km · ${formatDuration(t.sec)}${t.avgPaceSecPerKm == null ? '' : ' · ${formatPace(t.avgPaceSecPerKm!)} /km'}', style: style),
+            leading: SizedBox(width: 80, child: Text(switch (t.kind) { StepKind.rep => 'Reps', StepKind.recovery => 'Recoveries', final k => stepLabel(k) }, style: styleOf(t.kind))),
+            title: Text('${t.count} · ${(t.meters / 1000).toStringAsFixed(2)} km · ${formatDuration(t.sec)}${t.avgPaceSecPerKm == null ? '' : ' · ${formatPace(t.avgPaceSecPerKm!)} /km'}', style: styleOf(t.kind)),
             subtitle: t.kind == StepKind.rep && t.fastest != null ? Text('Fastest: ${stepLabel(StepKind.rep, rep: t.fastestNumber)} · ${formatPace(t.fastest!.paceSecPerKm!)} /km') : null,
-            trailing: Text(t.avgHr == null ? '' : '${t.avgHr} bpm', style: style),
-          );
-        }(),
-      const Divider(height: 1),
-      for (final s in steps)
-        () {
-          if (s.kind == StepKind.rep) rep++;
-          final hr = stepAvgHr(track, s);
-          final style = s.kind == StepKind.rep ? null : TextStyle(color: grey);
-          return ListTile(
-            dense: true,
-            leading: SizedBox(width: 80, child: Text(stepLabel(s.kind, rep: s.kind == StepKind.rep ? rep : null), style: style)),
-            title: Text('${(s.meters / 1000).toStringAsFixed(2)} km · ${formatDuration(s.sec)}${s.paceSecPerKm == null ? '' : ' · ${formatPace(s.paceSecPerKm!)} /km'}', style: style),
-            trailing: Text(hr == null ? '' : '$hr bpm', style: style),
-          );
-        }(),
+            trailing: Text(t.avgHr == null ? '' : '${t.avgHr} bpm', style: styleOf(t.kind)),
+          ),
+      _StepCells(const ['Step', 'Time', 'Km', 'Pace', 'HR', 'Zone'], style: Theme.of(context).textTheme.labelSmall?.copyWith(color: grey)),
+      for (final (i, r) in summary.rows.indexed)
+        if (shown(r.kind)) _StepCells.of(r, key: Key('step-row-$i'), style: styleOf(r.kind)),
       if (planId == null)
         ListTile(leading: const Icon(Icons.bookmark_add_outlined), title: const Text('Save as plan'), onTap: () => _saveAsPlan(context))
       else
@@ -774,4 +796,33 @@ class StepsSection extends StatelessWidget {
         ),
     ]);
   }
+}
+
+/// One line of the Steps table: Step, time, km, pace, HR, zone, each in its own column. The zone is coloured as on the HR zone bar.
+class _StepCells extends StatelessWidget {
+  const _StepCells(this.cells, {super.key, this.style, this.zone});
+
+  _StepCells.of(StepRow r, {Key? key, TextStyle? style})
+      : this([r.label, formatDuration(r.sec), (r.meters / 1000).toStringAsFixed(2), r.paceSecPerKm == null ? '-' : formatPace(r.paceSecPerKm!), r.avgHr?.toString() ?? '', r.hrZone == null ? '' : 'Z${r.hrZone}'],
+            key: key, style: style, zone: r.hrZone);
+
+  final List<String> cells;
+  final TextStyle? style;
+  final int? zone;
+
+  static const _flex = [4, 2, 2, 2, 2, 2];
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(children: [
+          for (final (i, c) in cells.indexed)
+            Expanded(
+              flex: _flex[i],
+              child: Text(c,
+                  textAlign: i == 0 ? TextAlign.start : TextAlign.end,
+                  style: i == cells.length - 1 && zone != null ? (style ?? const TextStyle()).copyWith(color: zoneColors[zone! - 1], fontWeight: FontWeight.w600) : style),
+            ),
+        ]),
+      );
 }

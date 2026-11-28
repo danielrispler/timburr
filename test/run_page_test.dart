@@ -115,7 +115,8 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('an Interval run\'s Steps section opens with the totals of each Step kind', (tester) async {
+  /// An Interval run of warm-up, two rounds of rep 2:00 and recovery 1:00, and cool-down, at 3 m/s and 150 bpm, on its Run page.
+  Future<void> showInterval(WidgetTester tester) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -131,15 +132,47 @@ void main() {
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
     await tester.pump();
     await tester.pump();
+  }
+
+  testWidgets('an Interval run\'s Steps section opens with the totals of each Step kind', (tester) async {
+    await showInterval(tester);
     expect(find.text('Steps'), findsOneWidget);
-    expect(find.text('Reps'), findsOneWidget);
+    expect(find.text('Reps'), findsNWidgets(2)); // its totals row and the filter
     expect(find.text('2 · 0.72 km · 4:00 · 5:33 /km'), findsOneWidget); // 240 s over 720 m
     expect(find.text('Fastest: Rep 1 · 5:33 /km'), findsOneWidget);
-    expect(find.text('Recoveries'), findsOneWidget);
+    expect(find.text('Recoveries'), findsNWidgets(2));
     expect(find.text('2 · 0.36 km · 2:00 · 5:33 /km'), findsOneWidget);
     expect(find.text('Warm-up'), findsNWidgets(2)); // its totals row, then its own row
     expect(find.text('Cool-down'), findsNWidgets(2));
     expect(find.text('Rep 2'), findsOneWidget); // the Steps themselves follow
+    await close(tester);
+  });
+
+  testWidgets('the Steps table has a column per value, HR zone included, and the filter shows only Reps or only Recoveries', (tester) async {
+    await showInterval(tester);
+    final filter = find.byKey(const Key('steps-filter'));
+    void counts(Map<String, int> n) => n.forEach((text, c) => expect(find.text(text), findsNWidgets(c), reason: text));
+    final rep1 = find.byKey(const Key('step-row-1')); // the Steps in running order: Warm-up, Rep 1, Recovery, Rep 2, Recovery, Cool-down
+    expect(find.text('Zone'), findsOneWidget); // the table's header
+    for (final cell in ['Rep 1', '2:00', '0.36', '5:33', '150', 'Z3']) { // Z3: 150 bpm of the default Max HR 190
+      expect(find.descendant(of: rep1, matching: find.text(cell)), findsOneWidget);
+    }
+    counts({'Warm-up': 2, 'Rep 2': 1, 'Recovery': 2}); // Warm-up: its total and its row
+
+    await tester.tap(find.descendant(of: filter, matching: find.text('Reps')));
+    await tester.pump();
+    counts({'Rep 1': 1, 'Rep 2': 1, 'Recovery': 0, 'Warm-up': 0, 'Cool-down': 0});
+    expect(find.text('2 · 0.72 km · 4:00 · 5:33 /km'), findsOneWidget); // the Reps total stays
+    expect(find.text('2 · 0.36 km · 2:00 · 5:33 /km'), findsNothing); // the Recoveries total goes
+
+    await tester.tap(find.descendant(of: filter, matching: find.text('Recoveries')));
+    await tester.pump();
+    counts({'Rep 1': 0, 'Recovery': 2, 'Warm-up': 0});
+    expect(find.text('2 · 0.36 km · 2:00 · 5:33 /km'), findsOneWidget);
+
+    await tester.tap(find.descendant(of: filter, matching: find.text('All')));
+    await tester.pump();
+    counts({'Rep 1': 1, 'Recovery': 2, 'Warm-up': 2});
     await close(tester);
   });
 
