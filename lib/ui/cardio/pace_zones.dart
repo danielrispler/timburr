@@ -19,7 +19,7 @@ String paceZoneRange((double?, double?) range) => switch (range) {
     };
 
 /// "Threshold 4:10 /km, from your 10 km prediction of 41:42".
-String _threshold(PaceZones z) => 'Threshold ${formatPace(z.thresholdSecPerKm)} /km, from your 10 km prediction of ${formatDuration(z.from.seconds.round())}';
+String _threshold(PaceZones z) => 'Threshold ${formatPace(z.thresholdSecPerKm)} /km, from your 10 km prediction of ${formatDuration(z.prediction.seconds.round())}';
 
 /// The Run page's time in each pace zone, as a bar with a percentage per zone; with no zones in force at the Run's start, the reason.
 class PaceZoneBar extends StatelessWidget {

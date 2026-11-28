@@ -21,13 +21,13 @@ String paceZoneLabel(int zone) => 'Zone $zone · ${paceZoneNames[zone - 1]}';
 
 /// The pace zones in force at a time: six bands around a threshold pace, the predicted 10 km pace.
 class PaceZones {
-  const PaceZones(this.from);
+  const PaceZones(this.prediction);
 
   /// The 10 km prediction they come from.
-  final Prediction from;
+  final Prediction prediction;
 
   /// Seconds per km.
-  double get thresholdSecPerKm => from.seconds / 10;
+  double get thresholdSecPerKm => prediction.seconds / 10;
 
   /// The fastest pace of Zones 1 to 5, in seconds per km.
   List<double> get _bounds => [for (final p in paceZoneBandsPct) thresholdSecPerKm * p / 100];
@@ -47,6 +47,9 @@ class PaceZones {
     return [for (var k = 0; k <= b.length; k++) (k < b.length ? b[k] : null, k > 0 ? b[k - 1] : null)];
   }
 }
+
+/// The zone, 1 to 6, of [paceSecPerKm] in [zones]; null without either.
+int? paceZoneOf(PaceZones? zones, double? paceSecPerKm) => zones == null || paceSecPerKm == null ? null : zones.zoneOf(paceSecPerKm);
 
 /// The pace zones in force at [at] (a Run's start, or now): from the 10 km prediction of the Best efforts of the [predictionWindowDays] days
 /// before it, not counting a Run starting at [at] itself. Null without a 10 km prediction.

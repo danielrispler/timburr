@@ -478,8 +478,9 @@ void main() {
     test('a track whose altitude never changes (all zero, as some files write it) has none, as without altitude: it would only copy the pace', () {
       final zero = Track(time: steady(1000).time, distance: steady(1000).distance, altitude: [for (final _ in steady(1000).time!) 0]);
       for (final t in [zero, hill(0)]) {
-        expect(summarizeRun(t).gradeAdjustedPaceSecPerKm(300), isNull);
-        expect(gradeAdjustedPaceSeries(t), isEmpty);
+        final s = summarizeRun(t);
+        expect(s.gradeAdjustedPaceSecPerKm(300), isNull);
+        expect(s.gapSeries, isEmpty);
       }
     });
 
