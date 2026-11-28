@@ -192,6 +192,40 @@ void main() {
     await close(tester);
   });
 
+  /// Taps the Steps chart [sec] seconds into a run of [total] seconds, low enough to hit any bar.
+  Future<void> tapChart(WidgetTester tester, int sec, int total) async {
+    final chart = find.byKey(const Key('steps-chart'));
+    await tester.ensureVisible(chart);
+    final r = tester.getRect(chart);
+    await tester.tapAt(Offset(r.left + r.width * sec / total, r.bottom - 2));
+    await tester.pump();
+  }
+
+  testWidgets('tapping a bar of the Steps chart shows its header and selects its row in the Steps table', (tester) async {
+    await showInterval(tester);
+    expect(find.text('Tap a bar'), findsOneWidget);
+    expect(find.byKey(const Key('selected-step')), findsNothing);
+    await tapChart(tester, 340, 699); // Rep 2 runs 280-400
+    expect(find.text('Rep 2 · 5:33 /km · 150 bpm'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('selected-step')), matching: find.byKey(const Key('step-row-3'))), findsOneWidget);
+    await tapChart(tester, 50, 699);
+    expect(find.text('Warm-up · 5:33 /km · 150 bpm'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('selected-step')), matching: find.byKey(const Key('step-row-0'))), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a Run with Laps gets the Steps chart from its Laps, and a tapped bar selects its Lap', (tester) async {
+    await show(tester, gps: true, laps: [200, 450]);
+    await tapChart(tester, 300, 699); // Lap 2 runs 200-450
+    expect(find.text('Lap 2 · 5:33 /km · 150 bpm'), findsOneWidget);
+    final lap2 = tester.widget<ListTile>(find.ancestor(of: find.text('Lap 2'), matching: find.byType(ListTile)));
+    expect(lap2.selected, isTrue);
+    await close(tester);
+    await show(tester, gps: true);
+    expect(find.byKey(const Key('steps-chart')), findsNothing); // no Laps, no Steps: no chart
+    await close(tester);
+  });
+
   testWidgets('Apply plan lays a saved plan over a plain Run from the warm-up end, with a preview before saving', (tester) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1;

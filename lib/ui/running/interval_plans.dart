@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -712,11 +713,14 @@ enum StepFilter { all, reps, recoveries }
 /// Reps are bold, the other Steps grey. A free one that has no plan yet offers Save as plan; one run
 /// to a plan links to its history.
 class StepsSection extends StatefulWidget {
-  const StepsSection({super.key, required this.store, required this.run, required this.track});
+  const StepsSection({super.key, required this.store, required this.run, required this.track, this.selected});
 
   final CardioStore store;
   final CardioData run;
   final Track track;
+
+  /// The row the Run page's Steps chart has selected, by index in the summary's rows; it is highlighted.
+  final ValueListenable<int?>? selected;
 
   @override
   State<StepsSection> createState() => _StepsSectionState();
@@ -795,7 +799,7 @@ class _StepsSectionState extends State<StepsSection> {
             title: Text('Round ${round.number}', style: const TextStyle(fontWeight: FontWeight.w600)),
             subtitle: Text([for (final t in round.totals) if (shown(t.kind)) '${kindName(t.kind)} ${line(t)}${t.avgHr == null ? '' : ' · ${t.avgHr} bpm'}'].join('\n')),
           ),
-        if (shown(r.kind)) _StepCells.of(r, key: Key('step-row-$i'), style: styleOf(r.kind), indent: inRound.contains(i)),
+        if (shown(r.kind)) _selectable(i, _StepCells.of(r, key: Key('step-row-$i'), style: styleOf(r.kind), indent: inRound.contains(i))),
       ],
       if (planId == null)
         ListTile(leading: const Icon(Icons.bookmark_add_outlined), title: const Text('Save as plan'), onTap: () => _saveAsPlan(context))
@@ -809,6 +813,14 @@ class _StepsSectionState extends State<StepsSection> {
         ),
     ]);
   }
+
+  /// [row], highlighted while it is the [StepsSection.selected] row.
+  Widget _selectable(int i, Widget row) => widget.selected == null
+      ? row
+      : ValueListenableBuilder<int?>(
+          valueListenable: widget.selected!,
+          builder: (context, v, _) => v == i ? ColoredBox(key: const Key('selected-step'), color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12), child: row) : row,
+        );
 }
 
 /// One line of the Steps table: Step, time, km, pace, HR, zone, each in its own column. The zone is coloured as on the HR zone bar.
