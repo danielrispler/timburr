@@ -293,4 +293,41 @@ void main() {
       }
     });
   });
+
+  group('splits and elevation', () {
+    // A point every 10 s at 1 m/s for 2.5 km: altitude climbs 20 m over km 1, drops 10 m over km 2 and stays flat after.
+    double altAt(double d) => d <= 1000 ? d / 50 : d <= 2000 ? 20 - (d - 1000) / 100 : 10;
+    final hilly = Track(time: [for (var k = 0; k <= 250; k++) k * 10], distance: [for (var k = 0; k <= 250; k++) k * 10.0],
+        altitude: [for (var k = 0; k <= 250; k++) altAt(k * 10.0)]);
+
+    test('each km split has its elevation change, and the shorter last split keeps its own distance', () {
+      final s = summarizeRun(hilly).splits;
+      expect([for (final x in s) x.distanceM], [1000, 1000, 500]);
+      expect(s[0].elevationM, closeTo(20, 0.5)); // smoothing rounds the top of the climb a little
+      expect(s[1].elevationM, closeTo(-10, 0.5));
+      expect(s[2].elevationM, closeTo(0, 0.5));
+    });
+
+    test('the run has its elevation gain, descent and min and max altitude', () {
+      final e = summarizeRun(hilly).elevation!;
+      expect(e.gain, closeTo(20, 0.5));
+      expect(e.descent, closeTo(10, 0.5));
+      expect(e.min, closeTo(0, 0.5));
+      expect(e.max, closeTo(20, 0.5));
+    });
+
+    test('a run without altitude has no elevation and no elevation per split', () {
+      final s = summarizeRun(Track(time: hilly.time, distance: hilly.distance));
+      expect(s.elevation, isNull);
+      expect([for (final x in s.splits) x.elevationM], [null, null, null]);
+      expect(summarizeRun(Track(time: hilly.time, distance: hilly.distance, altitude: [for (final _ in hilly.time!) null])).elevation, isNull);
+    });
+
+    test('each split has a pace bar, longest for the fastest km, the shorter last split by its own pace', () {
+      // km 1 at 5:00 /km, km 2 at 4:00 /km, then 500 m at 5:00 /km.
+      final t = Track(time: [0, 300, 540, 690], distance: [0, 1000, 2000, 2500]);
+      final s = summarizeRun(t);
+      expect([for (final x in s.splits) s.splitBar(x)], [closeTo(0.8, 1e-9), 1.0, closeTo(0.8, 1e-9)]);
+    });
+  });
 }
