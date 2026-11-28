@@ -39,8 +39,8 @@ List<KmSplit> splitsPerKm(Track track) {
   final idx = timedIndices(t);
   if (idx.length < 2) return const [];
   final time = t.time!, dist = t.distance!;
-  final altAt = _altitudeAtDistance(t);
-  double? elev(double from, double to) => altAt == null ? null : altAt(to) - altAt(from);
+  final alt = altitudeProfile(t);
+  double? elev(double from, double to) => alt == null ? null : alt.at(to) - alt.at(from);
   final splits = <KmSplit>[];
   var d0 = dist[idx.first]!, t0 = time[idx.first]!.toDouble(); // where the current split began
   var hrs = <int>[];
@@ -82,20 +82,35 @@ List<double> smoothAltitude(List<double?> altitude, {int window = 5}) {
   ];
 }
 
-/// The smoothed altitude at a distance along [t], interpolated between the points around it; null when [t] has no altitude with distance.
-double Function(double)? _altitudeAtDistance(Track t) {
-  final pts = chartSeries(t, RunMetric.elevation, maxPoints: 1 << 30); // (km, smoothed altitude)
-  if (pts.isEmpty) return null;
-  return (double m) {
-    final km = m / 1000;
-    if (km <= pts.first.$1) return pts.first.$2;
-    for (var k = 1; k < pts.length; k++) {
-      final (d, a) = pts[k];
-      final (dp, ap) = pts[k - 1];
-      if (d >= km) return d <= dp ? a : ap + (a - ap) * (km - dp) / (d - dp);
+/// The smoothed altitude along a track by distance ([chartSeries]' elevation), built by [altitudeProfile].
+class AltitudeProfile {
+  AltitudeProfile._(this._d, this._a);
+
+  final List<double> _d, _a; // meters, ascending; smoothed altitude at each
+  var _j = 0; // where the last lookup stopped: a sweep along the track carries on from there
+
+  double get startM => _d.first;
+  double get endM => _d.last;
+
+  /// The altitude [m] meters along, interpolated between the points around it; the first or last altitude outside them.
+  double at(double m) {
+    if (m <= _d.first) return _a.first;
+    if (m >= _d.last) return _a.last;
+    while (_j > 0 && _d[_j] > m) {
+      _j--;
     }
-    return pts.last.$2;
-  };
+    while (_d[_j + 1] < m) {
+      _j++;
+    }
+    final span = _d[_j + 1] - _d[_j];
+    return span <= 0 ? _a[_j + 1] : _a[_j] + (_a[_j + 1] - _a[_j]) * (m - _d[_j]) / span;
+  }
+}
+
+/// [t]'s [AltitudeProfile]; null when it has no altitude with distance.
+AltitudeProfile? altitudeProfile(Track t) {
+  final pts = chartSeries(t, RunMetric.elevation, maxPoints: 1 << 30); // (km, smoothed altitude)
+  return pts.isEmpty ? null : AltitudeProfile._([for (final p in pts) p.$1 * 1000], [for (final p in pts) p.$2]);
 }
 
 /// The terrain of a Run over its smoothed altitude: total climb and drop in meters (0.1 m precision), and the lowest and highest altitude.
