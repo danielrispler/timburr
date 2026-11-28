@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,8 +6,8 @@ import '../../data/cardio.dart';
 import '../../data/db.dart';
 import '../../data/interval_store.dart';
 import '../../data/intervals.dart';
-import '../../data/run_analysis.dart' show stepAvgHr;
-import '../../data/track.dart';
+import '../../data/run_summary.dart' show KindTotals, RunSummary, StepRow, TargetFit;
+import '../cardio/max_hr.dart' show zoneColors;
 import '../cardio/run_page.dart';
 import '../core/series_chart.dart';
 import '../core/theme.dart';
@@ -680,7 +681,7 @@ class PlanHistoryPage extends StatelessWidget {
         builder: (context, snap) {
           final entries = snap.data ?? const <HistoryEntry>[];
           if (snap.hasData && entries.isEmpty) return const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No Interval runs with this plan yet.')));
-          final charted = [for (final e in entries.reversed) if (e.summary != null) (e.run.startedAt.toLocal(), -e.summary!.avgPaceSecPerKm)]; // negated: faster is higher
+          final charted = [for (final e in entries.reversed) if (e.summary != null) (e.run.startedAt.toLocal(), -e.summary!.avgPaceSecPerKm!)]; // negated: faster is higher
           return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             if (charted.length >= 2) SeriesChart('Average rep pace /km', charted, leftReserved: 44, leftLabel: (v) => formatPace(-v)),
             TileGroup(title: 'Runs', children: [
@@ -689,7 +690,7 @@ class PlanHistoryPage extends StatelessWidget {
                   title: Text(loc.formatMediumDate(e.run.startedAt.toLocal())),
                   subtitle: Text(switch (e.summary) {
                     null => 'No reps recorded',
-                    final s => '${s.reps} reps · average ${formatPace(s.avgPaceSecPerKm)} /km · fastest ${formatPace(s.fastest.paceSecPerKm!)} /km',
+                    final s => '${s.count} reps · average ${formatPace(s.avgPaceSecPerKm!)} /km · fastest ${formatPace(s.fastest!.paceSecPerKm!)} /km',
                   }),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => openRun(context, store, e.run.id),
@@ -702,14 +703,34 @@ class PlanHistoryPage extends StatelessWidget {
   }
 }
 
-/// An Interval run's steps on its Run page: distance, time, pace and average heart rate of each; everything but the reps is greyed.
-/// A free one that has no plan yet offers Save as plan; one run to a plan links to its history.
-class StepsSection extends StatelessWidget {
-  const StepsSection({super.key, required this.store, required this.run, required this.track});
+/// Which Steps the Steps table shows.
+enum StepFilter { all, reps, recoveries }
+
+/// An Interval run's Steps on its Run page: the totals of each Step kind, then a table of the Steps (time, distance, pace, average HR and its
+/// zone), filtered to All, Reps or Recoveries. On a planned run the Steps of each Repeat sit under "Round N" headers with the Round's totals.
+/// Reps are bold, the other Steps grey. A free one that has no plan yet offers Save as plan; one run
+/// to a plan links to its history.
+class StepsSection extends StatefulWidget {
+  const StepsSection({super.key, required this.store, required this.run, required this.summary, required this.selected});
 
   final CardioStore store;
   final CardioData run;
-  final Track track;
+
+  /// The Run page's summary of [run], built with its plan and the Max HR in force.
+  final RunSummary summary;
+
+  /// The row the Run page's Steps chart has selected, by index in the summary's rows; it is highlighted.
+  final ValueListenable<int?> selected;
+
+  @override
+  State<StepsSection> createState() => _StepsSectionState();
+}
+
+class _StepsSectionState extends State<StepsSection> {
+  var _filter = StepFilter.all;
+
+  CardioStore get store => widget.store;
+  CardioData get run => widget.run;
 
   Future<void> _saveAsPlan(BuildContext context) async {
     final name = TextEditingController(text: 'My intervals');
@@ -730,24 +751,54 @@ class StepsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final steps = track.steps ?? const <StepMark>[];
-    if (steps.isEmpty) return const SizedBox.shrink();
+    final summary = widget.summary;
+    if (summary.rows.isEmpty) return const SizedBox.shrink();
     final grey = Theme.of(context).disabledColor;
     final planId = run.intervalPlanId;
-    var rep = 0;
-    return TileGroup(title: 'Reps', children: [
-      for (final s in steps)
-        () {
-          if (s.kind == StepKind.rep) rep++;
-          final hr = stepAvgHr(track, s);
-          final style = s.kind == StepKind.rep ? null : TextStyle(color: grey);
-          return ListTile(
+    bool shown(StepKind k) => switch (_filter) { StepFilter.all => true, StepFilter.reps => k == StepKind.rep, StepFilter.recoveries => k == StepKind.recovery };
+    TextStyle? styleOf(StepKind k) => k == StepKind.rep ? const TextStyle(fontWeight: FontWeight.w600) : TextStyle(color: grey);
+    String kindName(StepKind k) => switch (k) { StepKind.rep => 'Reps', StepKind.recovery => 'Recoveries', final k => stepLabel(k) };
+    String line(KindTotals t) => '${(t.meters / 1000).toStringAsFixed(2)} km · ${formatDuration(t.sec)}${t.avgPaceSecPerKm == null ? '' : ' · ${formatPace(t.avgPaceSecPerKm!)} /km'}';
+    final roundAt = {for (final r in summary.rounds) r.first: r};
+    final inRound = {for (final r in summary.rounds) for (var i = r.first; i <= r.last; i++) i};
+    return TileGroup(title: 'Steps', children: [
+      Padding(
+        padding: const EdgeInsets.all(8),
+        child: SegmentedButton<StepFilter>(
+          key: const Key('steps-filter'),
+          showSelectedIcon: false,
+          segments: [
+            const ButtonSegment(value: StepFilter.all, label: Text('All')),
+            ButtonSegment(value: StepFilter.reps, label: const Text('Reps'), enabled: summary.totalsOf(StepKind.rep) != null),
+            ButtonSegment(value: StepFilter.recoveries, label: const Text('Recoveries'), enabled: summary.totalsOf(StepKind.recovery) != null),
+          ],
+          selected: {_filter},
+          onSelectionChanged: (s) => setState(() => _filter = s.single),
+        ),
+      ),
+      for (final t in summary.totals)
+        if (shown(t.kind))
+          ListTile(
             dense: true,
-            leading: SizedBox(width: 80, child: Text(stepLabel(s.kind, rep: s.kind == StepKind.rep ? rep : null), style: style)),
-            title: Text('${(s.meters / 1000).toStringAsFixed(2)} km · ${formatDuration(s.sec)}${s.paceSecPerKm == null ? '' : ' · ${formatPace(s.paceSecPerKm!)} /km'}', style: style),
-            trailing: Text(hr == null ? '' : '$hr bpm', style: style),
-          );
-        }(),
+            leading: SizedBox(width: 80, child: Text(kindName(t.kind), style: styleOf(t.kind))),
+            title: Text('${t.count} · ${line(t)}', style: styleOf(t.kind)),
+            subtitle: switch ([
+              if (t.kind == StepKind.rep && t.fastest != null) 'Fastest: ${stepLabel(StepKind.rep, rep: t.fastestNumber)} · ${formatPace(t.fastest!.paceSecPerKm!)} /km',
+              if (t.kind == StepKind.rep && summary.onTargetPct != null) 'On target: ${summary.onTargetPct}% of reps',
+            ]) { [] => null, final lines => Text(lines.join('\n')) },
+            trailing: Text(t.avgHr == null ? '' : '${t.avgHr} bpm', style: styleOf(t.kind)),
+          ),
+      _StepCells(const ['Step', 'Time', 'Km', 'Pace', 'HR', 'Zone'], style: Theme.of(context).textTheme.labelSmall?.copyWith(color: grey)),
+      for (final (i, r) in summary.rows.indexed) ...[
+        if (roundAt[i] case final round? when summary.rows.sublist(round.first, round.last + 1).any((r) => shown(r.kind)))
+          ListTile(
+            key: Key('round-$i'),
+            dense: true,
+            title: Text('Round ${round.number}', style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text([for (final t in round.totals) if (shown(t.kind)) '${kindName(t.kind)} ${line(t)}${t.avgHr == null ? '' : ' · ${t.avgHr} bpm'}'].join('\n')),
+          ),
+        if (shown(r.kind)) _selectable(i, _StepCells.of(r, key: Key('step-row-$i'), style: styleOf(r.kind), indent: inRound.contains(i))),
+      ],
       if (planId == null)
         ListTile(leading: const Icon(Icons.bookmark_add_outlined), title: const Text('Save as plan'), onTap: () => _saveAsPlan(context))
       else
@@ -760,4 +811,58 @@ class StepsSection extends StatelessWidget {
         ),
     ]);
   }
+
+  /// [row], highlighted while it is the [StepsSection.selected] row.
+  Widget _selectable(int i, Widget row) => ValueListenableBuilder<int?>(
+        valueListenable: widget.selected,
+        builder: (context, v, _) => v == i ? ColoredBox(key: const Key('selected-step'), color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12), child: row) : row,
+      );
+}
+
+/// The colour of a Step's Target pace line: green on target, blue too fast, red too slow.
+const _fitColors = {TargetFit.onTarget: Color(0xFF66BB6A), TargetFit.tooFast: Color(0xFF4FC3F7), TargetFit.tooSlow: Color(0xFFE57373)};
+
+/// "Target 4:00 /km · 3 s slow", or null when the Step has no Target pace.
+String? _targetLine(StepRow r) => switch ((r.targetPaceSecPerKm, r.paceDiffSecPerKm)) {
+      (null, _) => null,
+      (final t?, null) => 'Target ${formatPace(t.toDouble())} /km',
+      (final t?, final d?) => 'Target ${formatPace(t.toDouble())} /km · ${d == 0 ? 'on pace' : '${d.abs()} s ${d < 0 ? 'fast' : 'slow'}'}',
+    };
+
+/// One line of the Steps table: Step, time, km, pace, HR, zone, each in its own column. The zone is coloured as on the HR zone bar. A Step with a
+/// Target pace has it below, coloured by how close the pace came.
+class _StepCells extends StatelessWidget {
+  const _StepCells(this.cells, {super.key, this.style, this.zone, this.indent = false, this.target, this.fit});
+
+  _StepCells.of(StepRow r, {Key? key, TextStyle? style, bool indent = false})
+      : this([r.label, formatDuration(r.sec), (r.meters / 1000).toStringAsFixed(2), r.paceSecPerKm == null ? '-' : formatPace(r.paceSecPerKm!), r.avgHr?.toString() ?? '', r.hrZone == null ? '' : 'Z${r.hrZone}'],
+            key: key, style: style, zone: r.hrZone, indent: indent, target: _targetLine(r), fit: r.fit);
+
+  final List<String> cells;
+  final TextStyle? style;
+  final int? zone;
+  final String? target;
+  final TargetFit? fit;
+
+  /// A Step inside a Round, set in under its header.
+  final bool indent;
+
+  static const _flex = [4, 2, 2, 2, 2, 2];
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.fromLTRB(indent ? 32 : 16, 8, 16, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Row(children: [
+            for (final (i, c) in cells.indexed)
+              Expanded(
+                flex: _flex[i],
+                child: Text(c,
+                    textAlign: i == 0 ? TextAlign.start : TextAlign.end,
+                    style: i == cells.length - 1 && zone != null ? (style ?? const TextStyle()).copyWith(color: zoneColors[zone! - 1], fontWeight: FontWeight.w600) : style),
+              ),
+          ]),
+          if (target != null) Text(target!, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: _fitColors[fit], fontWeight: fit == null ? null : FontWeight.w600)),
+        ]),
+      );
 }

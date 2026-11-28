@@ -110,6 +110,41 @@ void main() {
       expect((await store.watch(id).first).intervalPlanId, p);
       expect([for (final e in await store.intervals.watchHistory(p).first) e.run.id], [id]);
     });
+
+    test('Apply plan makes a plain Run an Interval run of the plan, in its history and Last time; applying again replaces its Steps', () async {
+      await db.save(db.cardio, {'id': 'r', 'type': 'run', 'started_at': t0, 'distance_km': 0.6, 'duration_sec': 200});
+      await db.save(db.cardioTracks, {'id': trackRowId('r'), 'cardio_id': 'r', 'points': Track(time: [for (var s = 0; s <= 200; s++) s], distance: [for (var s = 0; s <= 200; s++) s * 3.0]).encode()});
+      final plan = IntervalPlan.basic(name: 'Short', warmup: null, reps: 2, rep: const StepTarget.time(40), recovery: const StepTarget.time(20));
+      final p = await store.intervals.add(plan);
+      final saved = (await store.intervals.watchPlans().first).single;
+      await store.intervals.applyPlanToRun('r', saved, 30);
+      final run = await store.watch('r').first;
+      expect((run.type, run.intervalPlanId, planOf(run)), ('interval', p, plan));
+      final steps = (await store.watchTrack('r').first)!.steps!;
+      expect([for (final s in steps) (s.kind, s.startSec)], [
+        (StepKind.warmup, 0), (StepKind.rep, 30), (StepKind.recovery, 70), (StepKind.rep, 90), (StepKind.recovery, 130), (StepKind.cooldown, 150),
+      ]);
+      expect([for (final e in await store.intervals.watchHistory(p).first) e.run.id], ['r']);
+      expect((await store.intervals.lastTimesOf(p)).keys, unorderedEquals(['rep', 'recovery']));
+      await store.intervals.applyPlanToRun('r', saved, 50);
+      expect((await store.watchTrack('r').first)!.steps![1].startSec, 50);
+      expect((await db.select(db.cardioTracks).get()).single.dirty, 1); // synced like any edit
+    });
+
+    test('Apply plan is offered again only on a Run whose Steps Apply plan wrote, not on one Save as plan named', () async {
+      final free = await intervalRun(null); // a free Interval run with its Steps really recorded
+      Future<bool> offered(String id) async => offersApplyPlan(await store.watch(id).first, (await store.watchTrack(id).first)!);
+      expect(await offered(free), isFalse);
+      await store.intervals.saveAsPlan(free, 'Free one');
+      expect(await offered(free), isFalse); // Save as plan alone keeps the recorded Steps safe
+
+      await db.save(db.cardio, {'id': 'r', 'type': 'run', 'started_at': t0.add(const Duration(days: 5)), 'distance_km': 0.6, 'duration_sec': 200});
+      await db.save(db.cardioTracks, {'id': trackRowId('r'), 'cardio_id': 'r', 'points': Track(time: [for (var s = 0; s <= 200; s++) s], distance: [for (var s = 0; s <= 200; s++) s * 3.0]).encode()});
+      expect(await offered('r'), isTrue); // a plain Run
+      final p = await store.intervals.add(IntervalPlan.basic(name: 'Short', warmup: null, reps: 2, rep: const StepTarget.time(40), recovery: const StepTarget.time(20)));
+      await store.intervals.applyPlanToRun('r', (await store.intervals.watchPlans().first).firstWhere((s) => s.id == p), 30);
+      expect(await offered('r'), isTrue); // its Steps came from Apply plan, so they may be replaced
+    });
   });
 
   group('No more treadmill Runs', () {

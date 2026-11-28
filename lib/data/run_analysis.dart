@@ -1,13 +1,18 @@
+import 'dart:math';
+
 import 'intervals.dart';
 import 'track.dart';
 
-/// One kilometer of a Run (the last may be shorter): how long it took and the average heart rate over it.
+/// One kilometer of a Run (the last may be shorter): how long it took, the average heart rate over it and its elevation change.
 class KmSplit {
-  KmSplit(this.index, this.distanceM, this.seconds, this.avgHr);
+  KmSplit(this.index, this.distanceM, this.seconds, this.avgHr, {this.elevationM});
   final int index; // 1 for the first km
   final double distanceM;
   final double seconds;
   final int? avgHr;
+
+  /// Smoothed altitude at the split's end minus at its start; null when the track has no altitude.
+  final double? elevationM;
 
   double get paceSecPerKm => seconds / (distanceM / 1000);
 }
@@ -34,6 +39,8 @@ List<KmSplit> splitsPerKm(Track track) {
   final idx = timedIndices(t);
   if (idx.length < 2) return const [];
   final time = t.time!, dist = t.distance!;
+  final altAt = _altitudeAtDistance(t);
+  double? elev(double from, double to) => altAt == null ? null : altAt(to) - altAt(from);
   final splits = <KmSplit>[];
   var d0 = dist[idx.first]!, t0 = time[idx.first]!.toDouble(); // where the current split began
   var hrs = <int>[];
@@ -50,7 +57,7 @@ List<KmSplit> splitsPerKm(Track track) {
     while (di >= d0 + 1000 && di > dp) {
       final mark = d0 + 1000;
       final tm = tp + (ti - tp) * (mark - dp) / (di - dp);
-      splits.add(KmSplit(splits.length + 1, 1000, tm - t0, avg()));
+      splits.add(KmSplit(splits.length + 1, 1000, tm - t0, avg(), elevationM: elev(d0, mark)));
       d0 = mark;
       t0 = tm;
       hrs = [];
@@ -59,7 +66,7 @@ List<KmSplit> splitsPerKm(Track track) {
   }
   final last = idx.last;
   final rest = dist[last]! - d0;
-  if (rest >= minLastSplitM && time[last]! > t0) splits.add(KmSplit(splits.length + 1, rest, time[last]! - t0, avg()));
+  if (rest >= minLastSplitM && time[last]! > t0) splits.add(KmSplit(splits.length + 1, rest, time[last]! - t0, avg(), elevationM: elev(d0, dist[last]!)));
   return splits;
 }
 
@@ -75,18 +82,45 @@ List<double> smoothAltitude(List<double?> altitude, {int window = 5}) {
   ];
 }
 
-/// Total climb in meters over the smoothed altitude, 0.1 m precision; null without altitude.
-double? elevationGain(Track t) {
+/// The smoothed altitude at a distance along [t], interpolated between the points around it; null when [t] has no altitude with distance.
+double Function(double)? _altitudeAtDistance(Track t) {
+  final pts = chartSeries(t, RunMetric.elevation, maxPoints: 1 << 30); // (km, smoothed altitude)
+  if (pts.isEmpty) return null;
+  return (double m) {
+    final km = m / 1000;
+    if (km <= pts.first.$1) return pts.first.$2;
+    for (var k = 1; k < pts.length; k++) {
+      final (d, a) = pts[k];
+      final (dp, ap) = pts[k - 1];
+      if (d >= km) return d <= dp ? a : ap + (a - ap) * (km - dp) / (d - dp);
+    }
+    return pts.last.$2;
+  };
+}
+
+/// The terrain of a Run over its smoothed altitude: total climb and drop in meters (0.1 m precision), and the lowest and highest altitude.
+class Elevation {
+  const Elevation({required this.gain, required this.descent, required this.min, required this.max});
+  final double gain, descent, min, max;
+}
+
+/// The [Elevation] of [t]; null with fewer than two altitudes.
+Elevation? elevationOf(Track t) {
   final alt = t.altitude;
   if (alt == null) return null;
   final s = smoothAltitude(alt);
   if (s.length < 2) return null;
-  var gain = 0.0;
+  var gain = 0.0, descent = 0.0;
   for (var i = 1; i < s.length; i++) {
     if (s[i] > s[i - 1]) gain += s[i] - s[i - 1];
+    if (s[i] < s[i - 1]) descent += s[i - 1] - s[i];
   }
-  return double.parse(gain.toStringAsFixed(1));
+  double r(double v) => double.parse(v.toStringAsFixed(1));
+  return Elevation(gain: r(gain), descent: r(descent), min: s.reduce(min), max: s.reduce(max));
 }
+
+/// Total climb in meters over the smoothed altitude, 0.1 m precision; null without altitude.
+double? elevationGain(Track t) => elevationOf(t)?.gain;
 
 /// Below this speed, for [autoPauseSec] or longer, the runner counts as stopped.
 const autoPauseSpeed = 0.5; // m/s
@@ -169,9 +203,9 @@ String runTitle(DateTime start, {bool interval = false}) {
 
 /// One lap of a Run: the stretch between two Lap presses (the first starts at the start, the last runs to the end of the track).
 class Lap {
-  Lap(this.index, this.durationSec, this.distanceM);
+  Lap(this.index, this.durationSec, this.distanceM, {required this.startSec});
   final int index; // 1 for the first
-  final int durationSec;
+  final int startSec, durationSec; // startSec: seconds from the start, as the track counts them
   final double? distanceM; // null when the track has no distance
 
   double? get paceSecPerKm => distanceM == null || distanceM! < 10 ? null : durationSec / (distanceM! / 1000);
@@ -185,24 +219,29 @@ List<Lap> lapsOf(Track track) {
   final t = withGpsDistance(track);
   final idx = timedIndices(t);
   if (idx.length < 2) return const [];
-  final time = t.time!, dist = t.distance!;
-  double distAt(num sec) {
-    if (sec <= time[idx.first]!) return dist[idx.first]!;
-    for (var k = 1; k < idx.length; k++) {
-      final i = idx[k], p = idx[k - 1];
-      if (time[i]! >= sec) {
-        final span = time[i]! - time[p]!;
-        return span <= 0 ? dist[i]! : dist[p]! + (dist[i]! - dist[p]!) * (sec - time[p]!) / span;
-      }
-    }
-    return dist[idx.last]!;
-  }
+  final time = t.time!;
+  double distAt(num sec) => distAtSec(t, idx, sec);
 
   final bounds = [time[idx.first]!, ...marks, time[idx.last]!];
   return [
     for (var k = 0; k + 1 < bounds.length; k++)
-      if (bounds[k + 1] > bounds[k]) Lap(k + 1, bounds[k + 1] - bounds[k], distAt(bounds[k + 1]) - distAt(bounds[k])),
+      if (bounds[k + 1] > bounds[k]) Lap(k + 1, bounds[k + 1] - bounds[k], distAt(bounds[k + 1]) - distAt(bounds[k]), startSec: bounds[k]),
   ];
+}
+
+/// The distance in meters on [t] [sec] seconds in, interpolated between the two [idx] points (from [timedIndices]) around it; the first or last
+/// point's distance outside them.
+double distAtSec(Track t, List<int> idx, num sec) {
+  final time = t.time!, dist = t.distance!;
+  if (sec <= time[idx.first]!) return dist[idx.first]!;
+  for (var k = 1; k < idx.length; k++) {
+    final i = idx[k], p = idx[k - 1];
+    if (time[i]! >= sec) {
+      final span = time[i]! - time[p]!;
+      return span <= 0 ? dist[i]! : dist[p]! + (dist[i]! - dist[p]!) * (sec - time[p]!) / span;
+    }
+  }
+  return dist[idx.last]!;
 }
 
 /// Laps of a track that has times but no distance: their durations only.
@@ -212,18 +251,22 @@ List<Lap> _timeOnlyLaps(Track track, List<int> marks) {
   final bounds = [time.first, ...marks, time.last];
   return [
     for (var k = 0; k + 1 < bounds.length; k++)
-      if (bounds[k + 1] > bounds[k]) Lap(k + 1, bounds[k + 1] - bounds[k], null),
+      if (bounds[k + 1] > bounds[k]) Lap(k + 1, bounds[k + 1] - bounds[k], null, startSec: bounds[k]),
   ];
 }
 
 /// The average heart rate over an Interval run's step [s], from the track's readings inside it; null without readings.
-int? stepAvgHr(Track t, StepMark s) {
+int? stepAvgHr(Track t, StepMark s) => stepsAvgHr(t, [s]);
+
+/// The average heart rate over [steps] together, from every reading of [t] inside one of them (from its start, before its end); null without
+/// readings.
+int? stepsAvgHr(Track t, List<StepMark> steps) {
   final time = t.time, hr = t.hr;
   if (time == null || hr == null) return null;
   var sum = 0, n = 0;
   for (var i = 0; i < time.length && i < hr.length; i++) {
     final at = time[i], bpm = hr[i];
-    if (at == null || bpm == null || at < s.startSec || at >= s.endSec) continue;
+    if (at == null || bpm == null || !steps.any((s) => at >= s.startSec && at < s.endSec)) continue;
     sum += bpm;
     n++;
   }

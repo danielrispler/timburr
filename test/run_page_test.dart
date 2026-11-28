@@ -8,17 +8,19 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timburr/data/cardio.dart';
 import 'package:timburr/data/db.dart';
+import 'package:timburr/data/intervals.dart';
 import 'package:timburr/data/recording.dart';
 import 'package:timburr/data/track.dart';
 import 'package:timburr/ui/cardio/run_page.dart';
 
-Track track({bool gps = true, bool hr = true, List<int>? laps}) => Track(
+Track track({bool gps = true, bool hr = true, bool alt = false, List<int>? laps}) => Track(
       laps: laps,
       time: [for (var i = 0; i < 700; i++) i],
       distance: [for (var i = 0; i < 700; i++) i * 3.0],
       lat: gps ? [for (var i = 0; i < 700; i++) 32.0 + i * 0.00003] : null,
       lon: gps ? [for (var i = 0; i < 700; i++) 34.8] : null,
       hr: hr ? [for (var i = 0; i < 700; i++) 150] : null,
+      altitude: alt ? [for (var i = 0; i < 700; i++) 20 + i * 0.01] : null, // climbs 7 m, 3.3 m per km
     );
 
 void main() {
@@ -33,14 +35,14 @@ void main() {
     await tester.pump(const Duration(seconds: 1)); // drift closes its stream with a zero timer
   }
 
-  Future<void> show(WidgetTester tester, {required bool gps, bool hr = true, List<int>? laps}) async {
+  Future<void> show(WidgetTester tester, {required bool gps, bool hr = true, bool alt = false, List<int>? laps}) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final db = AppDb(NativeDatabase.memory());
     addTearDown(db.close);
     final store = CardioStore(db);
-    final id = await tester.runAsync(() async => (await store.ingest(Recording(source: 'file', type: 'run', start: DateTime(2026, 11, 10, 7), elapsedSec: 699, externalId: 'a', distanceKm: 2.1, track: track(gps: gps, hr: hr, laps: laps)))).id!);
+    final id = await tester.runAsync(() async => (await store.ingest(Recording(source: 'file', type: 'run', start: DateTime(2026, 11, 10, 7), elapsedSec: 699, externalId: 'a', distanceKm: 2.1, track: track(gps: gps, hr: hr, alt: alt, laps: laps)))).id!);
     await tester.pumpWidget(MaterialApp(home: RunPage(store: store, id: id!)));
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
     await tester.pump();
@@ -55,6 +57,20 @@ void main() {
     expect(find.text('Moving time'), findsOneWidget);
     expect(find.text('km 1'), findsOneWidget);
     expect(find.text('Heart rate'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a Run with altitude shows descent, min and max and each split\'s elevation; one without shows - and no elevation', (tester) async {
+    await show(tester, gps: true, alt: true);
+    expect(find.text('Descent'), findsOneWidget);
+    expect(find.text('Min elevation'), findsOneWidget);
+    expect(find.text('27 m'), findsOneWidget); // max
+    expect(find.text('+3 m'), findsNWidgets(2)); // km 1 and km 2
+    await close(tester);
+    await show(tester, gps: true);
+    expect(find.text('Descent'), findsOneWidget);
+    expect(find.text('+3 m'), findsNothing);
+    expect(find.text('km 1'), findsOneWidget);
     await close(tester);
   });
 
@@ -111,6 +127,171 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Moving time'), findsOneWidget);
     expect(find.text('bottom bar'), findsOneWidget);
+    await close(tester);
+  });
+
+  /// An Interval run of warm-up, two rounds of rep 2:00 and recovery 1:00, and cool-down, at 3 m/s and 150 bpm, on its Run page.
+  /// [plan]: its copy of the plan; none is a free run.
+  Future<void> showInterval(WidgetTester tester, {IntervalPlan? plan}) async {
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    addTearDown(db.close);
+    final store = CardioStore(db);
+    StepMark m(StepKind k, int start, int end) => StepMark(k, start, end, end - start, (end - start) * 3.0);
+    final t = track();
+    final steps = [m(StepKind.warmup, 0, 100), m(StepKind.rep, 100, 220), m(StepKind.recovery, 220, 280), m(StepKind.rep, 280, 400), m(StepKind.recovery, 400, 460), m(StepKind.cooldown, 460, 699)];
+    final id = await tester.runAsync(() async => (await store.ingest(Recording(source: 'file', type: 'interval', start: DateTime(2026, 11, 10, 7), elapsedSec: 699, externalId: 'a', distanceKm: 2.1,
+        plan: plan, track: Track(time: t.time, distance: t.distance, lat: t.lat, lon: t.lon, hr: t.hr, steps: steps)))).id!);
+    await tester.pumpWidget(MaterialApp(home: RunPage(store: store, id: id!)));
+    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+    await tester.pump();
+  }
+
+  testWidgets('an Interval run\'s Steps section opens with the totals of each Step kind', (tester) async {
+    await showInterval(tester);
+    expect(find.text('Steps'), findsOneWidget);
+    expect(find.text('Reps'), findsNWidgets(2)); // its totals row and the filter
+    expect(find.text('2 · 0.72 km · 4:00 · 5:33 /km'), findsOneWidget); // 240 s over 720 m
+    expect(find.text('Fastest: Rep 1 · 5:33 /km'), findsOneWidget);
+    expect(find.text('Recoveries'), findsNWidgets(2));
+    expect(find.text('2 · 0.36 km · 2:00 · 5:33 /km'), findsOneWidget);
+    expect(find.text('Warm-up'), findsNWidgets(2)); // its totals row, then its own row
+    expect(find.text('Cool-down'), findsNWidgets(2));
+    expect(find.text('Rep 2'), findsOneWidget); // the Steps themselves follow
+    expect(find.textContaining('Round'), findsNothing); // a free Interval run is flat
+    await close(tester);
+  });
+
+  testWidgets('the Steps table has a column per value, HR zone included, and the filter shows only Reps or only Recoveries', (tester) async {
+    await showInterval(tester);
+    final filter = find.byKey(const Key('steps-filter'));
+    void counts(Map<String, int> n) => n.forEach((text, c) => expect(find.text(text), findsNWidgets(c), reason: text));
+    final rep1 = find.byKey(const Key('step-row-1')); // the Steps in running order: Warm-up, Rep 1, Recovery, Rep 2, Recovery, Cool-down
+    expect(find.text('Zone'), findsOneWidget); // the table's header
+    for (final cell in ['Rep 1', '2:00', '0.36', '5:33', '150', 'Z3']) { // Z3: 150 bpm of the default Max HR 190
+      expect(find.descendant(of: rep1, matching: find.text(cell)), findsOneWidget);
+    }
+    counts({'Warm-up': 2, 'Rep 2': 1, 'Recovery': 2}); // Warm-up: its total and its row
+
+    await tester.tap(find.descendant(of: filter, matching: find.text('Reps')));
+    await tester.pump();
+    counts({'Rep 1': 1, 'Rep 2': 1, 'Recovery': 0, 'Warm-up': 0, 'Cool-down': 0});
+    expect(find.text('2 · 0.72 km · 4:00 · 5:33 /km'), findsOneWidget); // the Reps total stays
+    expect(find.text('2 · 0.36 km · 2:00 · 5:33 /km'), findsNothing); // the Recoveries total goes
+
+    await tester.tap(find.descendant(of: filter, matching: find.text('Recoveries')));
+    await tester.pump();
+    counts({'Rep 1': 0, 'Recovery': 2, 'Warm-up': 0});
+    expect(find.text('2 · 0.36 km · 2:00 · 5:33 /km'), findsOneWidget);
+
+    await tester.tap(find.descendant(of: filter, matching: find.text('All')));
+    await tester.pump();
+    counts({'Rep 1': 1, 'Recovery': 2, 'Warm-up': 2});
+    await close(tester);
+  });
+
+  /// Taps the Steps chart [sec] seconds into a run of [total] seconds, low enough to hit any bar.
+  Future<void> tapChart(WidgetTester tester, int sec, int total) async {
+    final chart = find.byKey(const Key('steps-chart'));
+    await tester.ensureVisible(chart);
+    final r = tester.getRect(chart);
+    await tester.tapAt(Offset(r.left + r.width * sec / total, r.bottom - 2));
+    await tester.pump();
+  }
+
+  testWidgets('tapping a bar of the Steps chart shows its header and selects its row in the Steps table', (tester) async {
+    await showInterval(tester);
+    expect(find.text('Tap a bar'), findsOneWidget);
+    expect(find.byKey(const Key('selected-step')), findsNothing);
+    await tapChart(tester, 340, 699); // Rep 2 runs 280-400
+    expect(find.text('Rep 2 · 5:33 /km · 150 bpm'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('selected-step')), matching: find.byKey(const Key('step-row-3'))), findsOneWidget);
+    await tapChart(tester, 50, 699);
+    expect(find.text('Warm-up · 5:33 /km · 150 bpm'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('selected-step')), matching: find.byKey(const Key('step-row-0'))), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a Run with Laps gets the Steps chart from its Laps, and a tapped bar selects its Lap', (tester) async {
+    await show(tester, gps: true, laps: [200, 450]);
+    await tapChart(tester, 300, 699); // Lap 2 runs 200-450
+    expect(find.text('Lap 2 · 5:33 /km · 150 bpm'), findsOneWidget);
+    final lap2 = tester.widget<ListTile>(find.ancestor(of: find.text('Lap 2'), matching: find.byType(ListTile)));
+    expect(lap2.selected, isTrue);
+    await close(tester);
+    await show(tester, gps: true);
+    expect(find.byKey(const Key('steps-chart')), findsNothing); // no Laps, no Steps: no chart
+    await close(tester);
+  });
+
+  testWidgets("each rep with a Target pace shows it and how far off it was, and the Reps total the on-target %; a free run shows neither", (tester) async {
+    // The reps run at 5:33 /km: 3 s off the first rep's 5:30, 13 s off the second's 5:20.
+    await showInterval(tester, plan: IntervalPlan(name: 'Two', items: [
+      const PlanStep('w', StepKind.warmup, null),
+      const PlanStep('r1', StepKind.rep, StepTarget.time(120), pace: 330),
+      const PlanStep('c', StepKind.recovery, StepTarget.time(60)),
+      const PlanStep('r2', StepKind.rep, StepTarget.time(120), pace: 320),
+      const PlanStep('c2', StepKind.recovery, StepTarget.time(60)),
+    ]));
+    expect(find.descendant(of: find.byKey(const Key('step-row-1')), matching: find.text('Target 5:30 /km · 3 s slow')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('step-row-3')), matching: find.text('Target 5:20 /km · 13 s slow')), findsOneWidget);
+    expect(find.textContaining('Target'), findsNWidgets(2)); // the recoveries and the warm-up have no Target pace
+    expect(find.textContaining('On target: 50% of reps'), findsOneWidget); // under the fastest rep
+    await close(tester);
+
+    await showInterval(tester);
+    expect(find.textContaining('Target'), findsNothing);
+    expect(find.textContaining('On target'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('Apply plan lays a saved plan over a plain Run from the warm-up end, with a preview before saving', (tester) async {
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    addTearDown(db.close);
+    final store = CardioStore(db);
+    final id = await tester.runAsync(() async {
+      await store.intervals.add(IntervalPlan(name: 'Ladder', items: [
+        const PlanStep('w', StepKind.warmup, null),
+        PlanRepeat('x', 2, [const PlanStep('r', StepKind.rep, StepTarget.time(120)), const PlanStep('c', StepKind.recovery, StepTarget.time(60))]),
+      ]));
+      await store.intervals.add(IntervalPlan(name: 'Open', items: [const PlanStep('r', StepKind.rep, StepTarget.time(60)), const PlanStep('c', StepKind.recovery, null), const PlanStep('r2', StepKind.rep, StepTarget.time(60))]));
+      return (await store.ingest(Recording(source: 'file', type: 'run', start: DateTime(2026, 11, 10, 7), elapsedSec: 699, externalId: 'a', distanceKm: 2.1, track: track(gps: false)))).id!;
+    });
+    await tester.pumpWidget(MaterialApp(home: RunPage(store: store, id: id!)));
+    Future<void> settle() async {
+      await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+      await tester.pumpAndSettle();
+    }
+
+    await settle();
+    expect(find.text('Steps'), findsNothing); // a plain Run has no Steps section
+    await tester.tap(find.text('Apply plan'));
+    await settle();
+    expect(find.text('Open'), findsNothing); // an open Step after the first: it cannot be laid over a track
+    await tester.tap(find.text('Ladder'));
+    await settle();
+    await tester.enterText(find.byType(TextField), '100');
+    await settle();
+    expect(find.text('1:00'), findsWidgets); // the warm-up end, as typed
+    expect(find.text('Rep 2'), findsOneWidget);
+    expect(find.textContaining('0.36 km · 2:00'), findsNWidgets(2)); // each rep: 120 s at 3 m/s
+    await tester.tap(find.text('Save'));
+    for (var i = 0; i < 5; i++) {
+      await settle(); // the save takes several database round trips
+    }
+    final run = await tester.runAsync(() => store.watch(id).first);
+    expect((run!.type, run.intervalPlan != null), ('interval', true));
+    expect(find.text('Steps'), findsOneWidget); // back on the Run page, now with its Steps
+    expect(find.text('Apply plan'), findsOneWidget); // and it can be applied again
+    expect(find.byKey(const Key('round-1')), findsOneWidget); // its Steps grouped under the Repeat's Rounds: before Rep 1 (row 1) and Rep 2 (row 3)
+    expect(find.byKey(const Key('round-3')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('round-3')), matching: find.text('Round 2')), findsOneWidget);
     await close(tester);
   });
 }

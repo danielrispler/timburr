@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import 'cardio.dart';
 import 'db.dart';
 import 'intervals.dart';
+import 'run_summary.dart';
 import 'track.dart';
 
 /// A saved Interval plan with its row id.
@@ -22,8 +23,16 @@ class HistoryEntry {
   final CardioData run;
   final List<StepMark> steps;
 
-  RepSummary? get summary => summarizeReps(steps);
+  /// Its reps' totals; null when no rep has distance.
+  KindTotals? get summary => switch (kindTotals(steps, StepKind.rep)) {
+        final r? when r.avgPaceSecPerKm != null => r,
+        _ => null,
+      };
 }
+
+/// Whether the Run page offers Apply plan on [run] with [track] (see [canApplyPlanTo]): again on a Run whose Steps Apply plan wrote
+/// ([appliedStepsField]), never over Steps really recorded.
+bool offersApplyPlan(CardioData run, Track track) => canApplyPlanTo(track, applied: run.editedFields.contains(appliedStepsField));
 
 /// The copy of the plan an Interval run was run to; null for a free one and any other Run.
 IntervalPlan? planOf(CardioData c) => c.intervalPlan == null ? null : IntervalPlan.fromJson((jsonDecode(c.intervalPlan!) as Map).cast());
@@ -99,6 +108,14 @@ class IntervalStore {
     final id = await add(plan);
     await _cardio.edit(runId, {'interval_plan_id': id, 'interval_plan': jsonEncode(plan.toJson())});
     return id;
+  }
+
+  /// Lays [saved] over Run [runId]'s track with the warm-up ending [warmupEndSec] in (see [applyPlan]): the Steps replace the track's, and the Run
+  /// becomes an Interval run of the plan with its copy, so it joins the plan's history and Last time.
+  Future<void> applyPlanToRun(String runId, SavedPlan saved, int warmupEndSec) async {
+    final track = (await _cardio.watchTrack(runId).first)!;
+    await _cardio.replaceSteps(runId, applyPlan(track, saved.plan, warmupEndSec));
+    await _cardio.edit(runId, {'type': 'interval', 'interval_plan_id': saved.id, 'interval_plan': jsonEncode(saved.plan.toJson())});
   }
 }
 
