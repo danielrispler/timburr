@@ -475,8 +475,13 @@ void main() {
       return Track(time: t.time, distance: t.distance, altitude: [for (final d in t.distance!) 20 + d! * grade]);
     }
 
-    test('on a flat track it equals the pace', () {
-      expect(summarizeRun(hill(0)).gradeAdjustedPaceSecPerKm(300), closeTo(300, 1e-6));
+    test('a track whose altitude never changes (all zero, as some files write it) has none, as without altitude: it would only copy the pace', () {
+      final zero = Track(time: steady(1000).time, distance: steady(1000).distance, altitude: [for (final _ in steady(1000).time!) 0]);
+      for (final t in [zero, hill(0)]) {
+        final s = summarizeRun(t);
+        expect(s.gradeAdjustedPaceSecPerKm(300), isNull);
+        expect(s.gapSeries, isEmpty);
+      }
     });
 
     test('uphill it is faster than the pace and downhill slower, by Minetti\'s energy cost of the grade', () {
@@ -530,6 +535,17 @@ void main() {
       expect(secs[5], closeTo(300, 10));
       expect(secs[1] + secs[3] + secs[4], lessThan(20)); // only the seconds around a change of pace
       expect(secs.reduce((a, b) => a + b), closeTo(1200, 2));
+    });
+
+    test('the zones add up to Moving time: a slow moment too short to be a stop counts, as it does in Moving time', () {
+      // 60 s at 3 m/s, 3 s at 0.2 m/s (under the 5 s auto-pause rule), 60 s at 3 m/s, 20 s standing (a stop), 60 s at 3 m/s.
+      final d = <double>[0];
+      for (final v in [for (var k = 0; k < 60; k++) 3.0, 0.2, 0.2, 0.2, for (var k = 0; k < 60; k++) 3.0, for (var k = 0; k < 20; k++) 0.0, for (var k = 0; k < 60; k++) 3.0]) {
+        d.add(d.last + v);
+      }
+      final t = Track(time: [for (var k = 0; k < d.length; k++) k], distance: d);
+      expect(autoPauseMovingSec(t), 183);
+      expect(summarizeRun(t, paceZones: zones).paceZoneSec!.reduce((a, b) => a + b), 183);
     });
 
     test('no zones, or no distance to pace by, and there is no time in zone', () {

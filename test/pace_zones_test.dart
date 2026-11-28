@@ -14,7 +14,7 @@ void main() {
       eff(10000, 2200, daysBefore: 0, id: 'this'), // the Run itself does not set its own zones
     ], runAt)!;
     expect(zones.thresholdSecPerKm, 240);
-    expect(zones.from.fromDistanceM, 10000);
+    expect(zones.prediction.fromDistanceM, 10000);
   });
 
   test('a 5 km effort sets the threshold through its Riegel 10 km prediction', () {

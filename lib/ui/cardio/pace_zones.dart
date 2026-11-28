@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../data/cardio.dart';
+import '../../data/hr_zones.dart' show zonePercents;
 import '../../data/pace_zones.dart';
 import '../core/theme.dart';
+import 'max_hr.dart' show ZonePercentBar;
 
 /// One colour per pace zone, Zone 1 (easiest) first: grey, blue, green, yellow, orange, red.
 const paceZoneColors = [Color(0xFF90A4AE), Color(0xFF4FC3F7), Color(0xFF66BB6A), Color(0xFFFFD54F), Color(0xFFFFB74D), Color(0xFFE57373)];
@@ -19,7 +21,7 @@ String paceZoneRange((double?, double?) range) => switch (range) {
     };
 
 /// "Threshold 4:10 /km, from your 10 km prediction of 41:42".
-String _threshold(PaceZones z) => 'Threshold ${formatPace(z.thresholdSecPerKm)} /km, from your 10 km prediction of ${formatDuration(z.from.seconds.round())}';
+String _threshold(PaceZones z) => 'Threshold ${formatPace(z.thresholdSecPerKm)} /km, from your 10 km prediction of ${formatDuration(z.prediction.seconds.round())}';
 
 /// The Run page's time in each pace zone, as a bar with a percentage per zone; with no zones in force at the Run's start, the reason.
 class PaceZoneBar extends StatelessWidget {
@@ -30,40 +32,11 @@ class PaceZoneBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final z = zones, total = seconds?.fold<double>(0, (a, b) => a + b) ?? 0;
-    final text = Theme.of(context).textTheme;
-    if (z != null && total <= 0) return const SizedBox();
-    final pct = [for (final s in seconds ?? const <double>[]) total <= 0 ? 0 : (s / total * 100).round()];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Pace zones', style: text.titleMedium),
-        const SizedBox(height: 8),
-        if (z == null)
-          Text('No pace zones for this Run. ${noPaceZonesReason('in the 90 days before it')}', style: text.bodySmall)
-        else if (total > 0) ...[
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: Row(children: [
-              for (var k = 0; k < pct.length; k++)
-                if (pct[k] > 0) Expanded(flex: pct[k], child: Container(height: 14, color: paceZoneColors[k])),
-            ]),
-          ),
-          const SizedBox(height: 8),
-          Row(children: [
-            for (var k = 0; k < pct.length; k++)
-              Expanded(
-                child: Column(children: [
-                  Container(width: 10, height: 10, decoration: BoxDecoration(color: paceZoneColors[k], shape: BoxShape.circle)),
-                  Text('Z${k + 1}', style: text.bodySmall),
-                  Text('${pct[k]}%', style: text.titleSmall),
-                ]),
-              ),
-          ]),
-          Text(_threshold(z), style: text.bodySmall),
-        ],
-      ]),
-    );
+    final z = zones;
+    if (z == null) return ZonePercentBar(title: 'Pace zones', colors: paceZoneColors, note: 'No pace zones for this Run. ${noPaceZonesReason('in the 90 days before it')}');
+    final pct = zonePercents(seconds);
+    if (pct == null) return const SizedBox();
+    return ZonePercentBar(title: 'Pace zones', percents: pct, colors: paceZoneColors, note: _threshold(z));
   }
 }
 

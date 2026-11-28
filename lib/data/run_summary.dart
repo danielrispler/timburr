@@ -208,7 +208,7 @@ class StepBar {
 
 /// What the Run page shows of a Run's track, built by [summarizeRun]: the page renders it and computes nothing itself.
 class RunSummary with HasKindTotals {
-  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.rounds, required this.splits, this.elevation, required this.laps, required this.bars, this.onTargetPct, this.walkingSec, this.flatWorth, this.paceZones, this.paceZoneSec});
+  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.rounds, required this.splits, this.elevation, required this.laps, required this.bars, this.onTargetPct, this.walkingSec, this.gradeCostRatio, required this.series, required this.gapSeries, this.paceZones, this.paceZoneSec});
 
   /// The Steps chart: one bar per row, or per Lap on a Run with Laps and no Steps; empty with neither. On an Interval run, bar i is row i.
   final List<StepBar> bars;
@@ -236,7 +236,7 @@ class RunSummary with HasKindTotals {
   double splitBar(KmSplit split) => splits.map((s) => s.paceSecPerKm).reduce(min) / split.paceSecPerKm;
 
   /// The pace zone, 1 to 6, of [split]'s pace; null without [paceZones].
-  int? splitZone(KmSplit split) => paceZones?.zoneOf(split.paceSecPerKm);
+  int? splitZone(KmSplit split) => paceZoneOf(paceZones, split.paceSecPerKm);
 
   /// Where each rep starts and ends on the Run page chart's distance axis, in km, in running order: the pace chart shades them. Empty without
   /// reps or without time and distance on the track.
@@ -258,11 +258,18 @@ class RunSummary with HasKindTotals {
   /// Moving time slower than walking speed, stops left out ([walkingSec] in run_analysis.dart); null without time and distance.
   final int? walkingSec;
 
-  /// What a meter of the Run is worth on the flat, on average over its distance ([flatEquivalent]); null without altitude.
-  final double? flatWorth;
+  /// The energy cost of the Run's grades over the cost of the same distance on the flat ([flatEquivalent]): above 1 for a Run that climbs more
+  /// than it drops. Null without altitude, or with an altitude that never changes.
+  final double? gradeCostRatio;
 
-  /// The grade-adjusted pace of a Run whose pace is [paceSecPerKm]: the pace on the flat for the same effort. Null without altitude.
-  double? gradeAdjustedPaceSecPerKm(double paceSecPerKm) => flatWorth == null ? null : paceSecPerKm / flatWorth!;
+  /// The grade-adjusted pace of a Run whose pace is [paceSecPerKm]: the pace on the flat for the same effort. Null when [gradeCostRatio] is.
+  double? gradeAdjustedPaceSecPerKm(double paceSecPerKm) => gradeCostRatio == null ? null : paceSecPerKm / gradeCostRatio!;
+
+  /// The Run page chart's (km, value) points of each metric ([chartSeries]); a metric with fewer than two has no chart.
+  final Map<RunMetric, List<(double, double)>> series;
+
+  /// The pace chart's grade-adjusted pace line ([gradeAdjustedPaceSeries]); empty when [gradeCostRatio] is null.
+  final List<(double, double)> gapSeries;
 }
 
 /// The order the totals are shown in: the hard part first.
@@ -332,13 +339,15 @@ RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan, PaceZones?
       bars: rows.isEmpty ? _lapBars(track, laps, paceZones) : [
         for (final r in rows)
           StepBar(startSec: r.step.startSec, sec: r.step.endSec - r.step.startSec, label: r.label, kind: r.kind, paceSecPerKm: r.paceSecPerKm, avgHr: r.avgHr,
-              paceZone: _zoneOf(paceZones, r.paceSecPerKm)),
+              paceZone: paceZoneOf(paceZones, r.paceSecPerKm)),
       ],
       paceZones: paceZones,
       paceZoneSec: paceZones == null ? null : paceZoneSeconds(track, paceZones),
       onTargetPct: judged.isEmpty ? null : (100 * judged.where((f) => f == TargetFit.onTarget).length / judged.length).round(),
       walkingSec: walkingSec(track),
-      flatWorth: switch (flatEquivalent(track)) { final eq? => eq.ratio(0, eq.lengthM), null => null });
+      gradeCostRatio: switch (flatEquivalent(track)) { final eq? => eq.ratio(0, eq.lengthM), null => null },
+      series: {for (final m in RunMetric.values) m: chartSeries(track, m)},
+      gapSeries: gradeAdjustedPaceSeries(track));
 }
 
 /// [steps] grouped into the Rounds of [plan]'s Repeats: each Step matched to the plan as Last time matches them ([match], from [matchToPlan]),
@@ -372,9 +381,6 @@ List<Round> _rounds(Track track, List<StepMark> steps, IntervalPlan plan, List<i
   return out;
 }
 
-/// The pace zone of [pace] in [zones]; null without either.
-int? _zoneOf(PaceZones? zones, double? pace) => zones == null || pace == null ? null : zones.zoneOf(pace);
-
 /// The Steps chart of a Run with [laps]: one bar per Lap, in [zones] when given.
 List<StepBar> _lapBars(Track track, List<Lap> laps, PaceZones? zones) => [
       for (final l in laps)
@@ -383,7 +389,7 @@ List<StepBar> _lapBars(Track track, List<Lap> laps, PaceZones? zones) => [
             sec: l.durationSec,
             label: 'Lap ${l.index}',
             paceSecPerKm: l.paceSecPerKm,
-            paceZone: _zoneOf(zones, l.paceSecPerKm),
+            paceZone: paceZoneOf(zones, l.paceSecPerKm),
             avgHr: stepAvgHr(track, StepMark(StepKind.rep, l.startSec, l.startSec + l.durationSec, l.durationSec, l.distanceM ?? 0))),
     ];
 
