@@ -152,4 +152,41 @@ void main() {
       expect(steps.first.startSec, 0);
     });
   });
+
+  group('summarizeRun', () {
+    StepMark m(StepKind k, int start, int end, double meters) => StepMark(k, start, end, end - start, meters);
+
+    test('totals each Step kind: count, time, distance, average pace and HR, in the order Reps, Recovery, Warm-up, Cool-down', () {
+      final steps = [
+        m(StepKind.warmup, 0, 600, 1500),
+        m(StepKind.rep, 600, 700, 400), // 4:10 /km
+        m(StepKind.recovery, 700, 760, 150),
+        m(StepKind.rep, 760, 850, 400), // 3:45 /km, the fastest
+        m(StepKind.recovery, 850, 910, 120),
+        m(StepKind.cooldown, 910, 1210, 900),
+      ];
+      final track = Track(time: [0, 300, 650, 720, 800, 880, 1000], hr: [120, 130, 170, 140, 180, 150, 135], steps: steps);
+      final t = summarizeRun(track).totals;
+      expect([for (final k in t) k.kind], [StepKind.rep, StepKind.recovery, StepKind.warmup, StepKind.cooldown]);
+      final reps = t.first;
+      expect((reps.count, reps.sec, reps.meters, reps.avgHr), (2, 190, 800.0, 175));
+      expect(reps.avgPaceSecPerKm, closeTo(237.5, 0.01)); // 190 s over 0.8 km
+      expect((reps.fastest!.startSec, reps.fastestNumber), (760, 2));
+      final rec = t[1];
+      expect((rec.count, rec.sec, rec.meters, rec.avgHr), (2, 120, 270.0, 145));
+      expect(rec.avgPaceSecPerKm, closeTo(120 / 0.27, 0.01));
+      expect((t[2].avgHr, t[3].avgHr), (125, 135));
+    });
+
+    test('Steps without distance give no pace and no fastest, Steps without HR readings no HR, and the time still counts', () {
+      final steps = [m(StepKind.rep, 0, 60, 0), m(StepKind.rep, 60, 120, 250), m(StepKind.recovery, 120, 180, 0)];
+      final t = summarizeRun(Track(time: [0, 30, 90], hr: [150, null, null], steps: steps));
+      final reps = t.totalsOf(StepKind.rep)!, rec = t.totalsOf(StepKind.recovery)!;
+      expect((reps.count, reps.sec, reps.meters, reps.avgPaceSecPerKm, reps.avgHr), (2, 120, 250.0, 240.0, 150)); // only the rep with distance has a pace
+      expect((reps.fastest!.startSec, reps.fastestNumber), (60, 2));
+      expect((rec.sec, rec.avgPaceSecPerKm, rec.avgHr, rec.fastest, rec.fastestNumber), (60, null, null, null, null));
+      expect(summarizeRun(Track(steps: steps)).totalsOf(StepKind.rep)!.avgHr, isNull); // no HR column at all
+      expect(summarizeRun(Track(time: [0, 60])).totals, isEmpty); // a plain Run has no Steps
+    });
+  });
 }

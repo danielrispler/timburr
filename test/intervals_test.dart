@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timburr/data/intervals.dart';
 import 'package:timburr/data/run_analysis.dart';
+import 'package:timburr/data/run_summary.dart';
 import 'package:timburr/data/track.dart';
 
 void main() {
@@ -137,12 +138,12 @@ void main() {
       expect(plan.describe(), '1:00 warm-up · 1 × (1 km / 1:00) · 1:40 cool-down');
     });
 
-    test('the summary is the average pace over all reps and the fastest rep', () {
-      final s = summarizeReps(free)!;
-      expect(s.reps, 3);
+    test('Plan history\'s summary is the average pace over all reps and the fastest rep', () {
+      final s = summarizeRun(Track(steps: free)).totalsOf(StepKind.rep)!;
+      expect(s.count, 3);
       expect(s.avgPaceSecPerKm, closeTo(278 / 1.21, 0.01)); // 92 + 96 + 90 s over 410 + 395 + 405 m
-      expect(s.fastest.startSec, 966); // 90 s for 405 m
-      expect(summarizeReps([m(StepKind.warmup, 0, 60, 150)]), isNull);
+      expect(s.fastest!.startSec, 966); // 90 s for 405 m
+      expect(summarizeRun(Track(steps: [m(StepKind.warmup, 0, 60, 150)])).totalsOf(StepKind.rep), isNull);
     });
   });
 

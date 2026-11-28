@@ -8,6 +8,7 @@ import 'cardio.dart';
 import 'db.dart';
 import 'intervals.dart';
 import 'run_summary.dart' as summary show applyPlan;
+import 'run_summary.dart' show KindTotals, summarizeRun;
 import 'track.dart';
 
 /// A saved Interval plan with its row id.
@@ -23,7 +24,11 @@ class HistoryEntry {
   final CardioData run;
   final List<StepMark> steps;
 
-  RepSummary? get summary => summarizeReps(steps);
+  /// Its reps' totals; null when no rep has distance.
+  KindTotals? get summary => switch (summarizeRun(Track(steps: steps)).totalsOf(StepKind.rep)) {
+        final r? when r.avgPaceSecPerKm != null => r,
+        _ => null,
+      };
 }
 
 /// The copy of the plan an Interval run was run to; null for a free one and any other Run.
