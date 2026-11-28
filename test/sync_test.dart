@@ -22,9 +22,9 @@ class FakeRemote implements Remote {
 
   @override
   Future<void> upsert(String table, List<Map<String, Object?>> rows) async {
-    if (unreachable.contains(table)) throw const SocketException('Failed host lookup', osError: OSError('No address associated with hostname', 7));
     if (failOn.contains(table)) throw Exception('boom $table');
     if (rows.any((r) => rejectIds.contains(r['id']))) throw Exception('rejected');
+    if (unreachable.contains(table)) throw const SocketException('Failed host lookup', osError: OSError('No address associated with hostname', 7));
     upserts.add(table);
     await onUpsert?.call(table);
     final t = tables.putIfAbsent(table, () => {});
@@ -260,17 +260,44 @@ void main() {
     final log = ErrorLog(db, os: 'test');
     engine = SyncEngine(db, remote, errors: log, pageSize: 2, chunkSize: 2);
     await seedWorkout(db);
-    remote.unreachable.addAll(['sets', 'routines']); // a push and a pull
+    remote.unreachable.add('sets'); // the sets push fails, which ends the sync before any pull
     await engine.sync();
     expect(engine.error.value, isNull);
     expect(engine.offline.value, isTrue);
     expect(await db.select(db.errorLogs).get(), isEmpty);
+    expect(remote.tables['app_errors'], isNull); // the end of a sync pushes the log, so check the server too
     expect(await engine.pending(), 3); // the sets stay dirty, not rejected one by one
 
     remote.unreachable.clear();
     await engine.sync();
     expect(engine.offline.value, isFalse);
     expect(await engine.pending(), 0);
+  });
+
+  test('losing the network during a pull reads as offline', () async {
+    final log = ErrorLog(db, os: 'test');
+    engine = SyncEngine(db, remote, errors: log);
+    await seedWorkout(db);
+    remote.unreachable.add('routines'); // nothing dirty there, so only its pull fails
+    await engine.sync();
+    expect(engine.error.value, isNull);
+    expect(engine.offline.value, isTrue);
+    expect(await db.select(db.errorLogs).get(), isEmpty);
+    expect(remote.tables['app_errors'], isNull); // the end of a sync pushes the log, so check the server too
+  });
+
+  test('losing the network while retrying a failed chunk row by row stops the retry', () async {
+    final log = ErrorLog(db, os: 'test');
+    engine = SyncEngine(db, remote, errors: log, chunkSize: 2);
+    await seedWorkout(db);
+    remote.rejectIds.add('s1'); // the chunk [s0, s1] fails, then s0 alone hits the dead network
+    remote.unreachable.add('sets');
+    await engine.sync();
+    expect(engine.error.value, isNull);
+    expect(engine.offline.value, isTrue);
+    expect(await db.select(db.errorLogs).get(), isEmpty);
+    expect(remote.tables['app_errors'], isNull); // s0 stopped the retry, so s1 was never tried or reported
+    expect(await engine.pending(), 3);
   });
 
   test('a rejected row is skipped and reported; the rest sync', () async {
