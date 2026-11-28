@@ -43,6 +43,16 @@ void main() {
     expect(await store.watchAll().first, hasLength(2));
   });
 
+  test('a lapped file saves a Run with Laps, and importing it again changes nothing', () async {
+    List<ParsedFile> lapped() => [parseStravaTcx('2026-11-01T20_00_00+02_00_PT3M_ריצה.tcx', tcx([points(60, day: 1), points(60, day: 1, t0: 60), points(60, day: 1, t0: 120)], id: 'laps'))];
+    expect(await importStrava(store, lapped()), (created: 1, merged: 0));
+    final id = (await store.watchAll().first).single.id;
+    expect((await store.watchTrack(id).first)!.laps, [60, 120]);
+    expect(await importStrava(store, lapped()), (created: 0, merged: 0));
+    expect(await store.watchAll().first, hasLength(1));
+    expect((await store.watchTrack(id).first)!.laps, [60, 120]);
+  });
+
   test('the preview of two overlapping files in one pick matches what Save does', () async {
     List<ParsedFile> pick() => [
           parseStravaTcx('2026-11-01T20_00_00+02_00_PT1M_ריצה.tcx', tcx([points(60, day: 1)], id: 'a')),
