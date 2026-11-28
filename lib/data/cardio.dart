@@ -8,6 +8,7 @@ import 'best_efforts.dart';
 import 'db.dart';
 import 'goals.dart';
 import 'interval_store.dart';
+import 'intervals.dart' show StepMark;
 import 'recording.dart';
 import 'settings.dart';
 import 'shoes.dart';
@@ -274,6 +275,12 @@ class CardioStore {
 
   Future<void> _saveTrack(String cardioId, Track t) =>
       _db.save(_db.cardioTracks, {'id': trackRowId(cardioId), 'cardio_id': cardioId, 'points': t.encode(), 'deleted_at': null});
+
+  /// Replaces the Steps as run kept in Run [id]'s track (Apply plan). Every other column of the track stays.
+  Future<void> replaceSteps(String id, List<StepMark> steps) async {
+    final t = (await _storedTrack(id))!;
+    await _saveTrack(id, Track(time: t.time, distance: t.distance, lat: t.lat, lon: t.lon, altitude: t.altitude, hr: t.hr, cadence: t.cadence, laps: t.laps, steps: steps));
+  }
 
   /// Sets columns of a Run (SQL names to values) as Daniel's own edits: later recordings and syncs never replace them.
   Future<void> edit(String id, Map<String, Object?> fields) async {

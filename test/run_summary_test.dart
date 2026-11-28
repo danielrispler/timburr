@@ -1,0 +1,155 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:timburr/data/intervals.dart';
+import 'package:timburr/data/run_summary.dart';
+import 'package:timburr/data/track.dart';
+
+/// A track with a point every second from 0 to [end], running at [mps] meters per second.
+Track steady(int end, {double mps = 3}) => Track(time: [for (var t = 0; t <= end; t++) t], distance: [for (var t = 0; t <= end; t++) t * mps]);
+
+IntervalPlan plan(List<PlanItem> items) => IntervalPlan(name: 'Test', items: items);
+
+const warmup = PlanStep('w', StepKind.warmup, null);
+
+PlanStep rep(StepTarget t) => PlanStep('r', StepKind.rep, t);
+
+PlanStep recovery(StepTarget t) => PlanStep('c', StepKind.recovery, t);
+
+/// Daniel's 27 Nov Interval run as recorded, its positions moved so the real route is not in the repo.
+Track nov27() {
+  final j = (jsonDecode(File('test/fixtures/nov27_interval_run.json').readAsStringSync()) as Map).cast<String, Object?>();
+  List<double?> d(String k) => [for (final v in j[k] as List) (v as num?)?.toDouble()];
+  List<int?> i(String k) => [for (final v in j[k] as List) (v as num?)?.round()];
+  return Track(time: i('t'), distance: d('d'), lat: d('lat'), lon: d('lon'), altitude: d('alt'), hr: i('hr'), steps: [for (final s in j['iv'] as List) StepMark.fromJson(s as List)]);
+}
+
+/// (kind, start, end, sec, meters) of each Step, to compare with literals.
+List<(StepKind, int, int, int, double)> rows(List<StepMark> steps) => [for (final s in steps) (s.kind, s.startSec, s.endSec, s.sec, s.meters)];
+
+void main() {
+  test('Apply plan is offered on a track with time and distance and at most one Step, or again on one a plan was applied to', () {
+    final p = plan([warmup, rep(const StepTarget.time(60))]);
+    final plain = steady(100);
+    final applied = Track(time: plain.time, distance: plain.distance, steps: applyPlan(plain, p, 10));
+    expect(canApplyPlanTo(plain), isTrue);
+    expect(canApplyPlanTo(nov27()), isTrue); // one Warm-up Step
+    expect(canApplyPlanTo(applied), isFalse); // a guided run's Steps are not replaced
+    expect(canApplyPlanTo(applied, applied: true), isTrue);
+    expect(canApplyPlanTo(Track(time: [0, 60, 120])), isFalse); // no distance: a treadmill run
+  });
+
+  group('applyPlan', () {
+    test('the warm-up runs to its end, then each time Step lasts its time', () {
+      final p = plan([warmup, PlanRepeat('x', 2, [rep(const StepTarget.time(60)), recovery(const StepTarget.time(30))])]);
+      expect(rows(applyPlan(steady(200), p, 20)), [
+        (StepKind.warmup, 0, 20, 20, 60.0),
+        (StepKind.rep, 20, 80, 60, 180.0),
+        (StepKind.recovery, 80, 110, 30, 90.0),
+        (StepKind.rep, 110, 170, 60, 180.0),
+        (StepKind.recovery, 170, 200, 30, 90.0),
+      ]);
+    });
+
+    test('a distance Step lasts its distance, its end found between two points', () {
+      final p = plan([warmup, rep(const StepTarget.meters(400)), recovery(const StepTarget.time(60))]);
+      expect(rows(applyPlan(steady(300, mps: 3), p, 10)), [
+        (StepKind.warmup, 0, 10, 10, 30.0),
+        (StepKind.rep, 10, 143, 133, 400.0), // 400 m at 3 m/s is 133.3 s
+        (StepKind.recovery, 143, 203, 60, 180.0),
+        (StepKind.cooldown, 203, 300, 97, 290.0),
+      ]);
+    });
+
+    test('a pause (a gap in the points with no distance across it) is left off a time Step', () {
+      // Points every second, but none from 30 to 50: Daniel paused there, and the distance did not move.
+      final times = [for (var t = 0; t <= 200; t++) if (t <= 30 || t >= 50) t];
+      final track = Track(time: times, distance: [for (final t in times) (t <= 30 ? t : t - 20) * 3.0]);
+      final p = plan([warmup, rep(const StepTarget.time(60))]);
+      expect(rows(applyPlan(track, p, 10)), [
+        (StepKind.warmup, 0, 10, 10, 30.0),
+        (StepKind.rep, 10, 90, 60, 180.0), // 20 s paused, so it ends 80 s on
+        (StepKind.cooldown, 90, 200, 110, 330.0),
+      ]);
+    });
+
+    test('a gap that covers distance (lost GPS) is not a pause', () {
+      final times = [for (var t = 0; t <= 200; t++) if (t <= 30 || t >= 50) t];
+      final track = Track(time: times, distance: [for (final t in times) t * 3.0]);
+      final p = plan([warmup, rep(const StepTarget.time(60))]);
+      expect(rows(applyPlan(track, p, 10)).take(2), [
+        (StepKind.warmup, 0, 10, 10, 30.0),
+        (StepKind.rep, 10, 70, 60, 180.0),
+      ]);
+    });
+
+    test('a plan longer than the run stops at its end: the Step running then is kept short, the rest dropped', () {
+      final p = plan([warmup, PlanRepeat('x', 5, [rep(const StepTarget.time(60)), recovery(const StepTarget.time(30))])]);
+      expect(rows(applyPlan(steady(130), p, 10)), [
+        (StepKind.warmup, 0, 10, 10, 30.0),
+        (StepKind.rep, 10, 70, 60, 180.0),
+        (StepKind.recovery, 70, 100, 30, 90.0),
+        (StepKind.rep, 100, 130, 30, 90.0),
+      ]);
+    });
+
+    test('a run longer than the plan ends in a cool-down', () {
+      final p = plan([warmup, rep(const StepTarget.time(60))]);
+      expect(rows(applyPlan(steady(100), p, 10)).last, (StepKind.cooldown, 70, 100, 30, 90.0));
+    });
+
+    test("the plan's own cool-down runs to the end, whatever its length", () {
+      final p = plan([warmup, rep(const StepTarget.time(60)), const PlanStep('d', StepKind.cooldown, StepTarget.time(10))]);
+      expect(rows(applyPlan(steady(100), p, 10)).skip(1), [
+        (StepKind.rep, 10, 70, 60, 180.0),
+        (StepKind.cooldown, 70, 100, 30, 90.0),
+      ]);
+    });
+
+    test('a plan with an open Step after the first cannot be applied', () {
+      final open = plan([warmup, rep(const StepTarget.time(60)), recovery(const StepTarget.time(30)).copy(target: () => null), rep(const StepTarget.time(60))]);
+      expect(canApplyPlan(open), isFalse);
+      expect(() => applyPlan(steady(300), open, 10), throwsArgumentError);
+      expect(canApplyPlan(plan([warmup, rep(const StepTarget.time(60))])), isTrue);
+      expect(canApplyPlan(plan([warmup, rep(const StepTarget.time(60)), const PlanStep('d', StepKind.cooldown, null)])), isTrue); // an open cool-down at the end just runs to the end
+    });
+
+    test('a plan that does not start with a warm-up gets one before its first Step', () {
+      final p = plan([rep(const StepTarget.time(60))]);
+      expect(rows(applyPlan(steady(100), p, 10)).take(2), [
+        (StepKind.warmup, 0, 10, 10, 30.0),
+        (StepKind.rep, 10, 70, 60, 180.0),
+      ]);
+    });
+
+    test('re-applying ignores the Steps the track already has', () {
+      final p = plan([warmup, rep(const StepTarget.time(60))]);
+      final before = steady(100);
+      final marked = Track(time: before.time, distance: before.distance, steps: applyPlan(before, plan([warmup, rep(const StepTarget.time(20))]), 30));
+      expect(rows(applyPlan(marked, p, 10)), rows(applyPlan(before, p, 10)));
+    });
+
+    test('the 27 Nov run: with the 5-Round plan and a 6:10 warm-up end, the 2:00 reps start where the session had them', () {
+      final track = nov27();
+      expect(track.steps!.single.kind, StepKind.warmup); // as recorded: a free Interval run where Next was never pressed
+      final p = plan([
+        warmup,
+        PlanRepeat('x', 5, [
+          const PlanStep('a', StepKind.rep, StepTarget.time(120)),
+          recovery(const StepTarget.time(60)),
+          const PlanStep('b', StepKind.rep, StepTarget.time(30)),
+          const PlanStep('d', StepKind.recovery, StepTarget.time(180)),
+        ]),
+      ]);
+      final steps = applyPlan(track, p, 6 * 60 + 10);
+      final reps = [for (final s in steps) if (s.kind == StepKind.rep) s];
+      expect([for (final r in reps) if (r.sec == 120) clock(r.startSec)], ['6:10', '12:40', '19:10', '25:40', '32:10']);
+      expect(reps, hasLength(10));
+      expect(clock(reps.last.endSec), '35:40');
+      expect(steps.last.endSec, 2156); // every second of the run is in a Step
+      expect((steps.last.kind, steps.last.sec), (StepKind.recovery, 16)); // the 5th Round's 3:00 recovery, cut short by Finish at 35:56
+      expect(steps.first.startSec, 0);
+    });
+  });
+}

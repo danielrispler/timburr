@@ -8,6 +8,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timburr/data/cardio.dart';
 import 'package:timburr/data/db.dart';
+import 'package:timburr/data/intervals.dart';
 import 'package:timburr/data/recording.dart';
 import 'package:timburr/data/track.dart';
 import 'package:timburr/ui/cardio/run_page.dart';
@@ -111,6 +112,50 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Moving time'), findsOneWidget);
     expect(find.text('bottom bar'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('Apply plan lays a saved plan over a plain Run from the warm-up end, with a preview before saving', (tester) async {
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    addTearDown(db.close);
+    final store = CardioStore(db);
+    final id = await tester.runAsync(() async {
+      await store.intervals.add(IntervalPlan(name: 'Ladder', items: [
+        const PlanStep('w', StepKind.warmup, null),
+        PlanRepeat('x', 2, [const PlanStep('r', StepKind.rep, StepTarget.time(120)), const PlanStep('c', StepKind.recovery, StepTarget.time(60))]),
+      ]));
+      await store.intervals.add(IntervalPlan(name: 'Open', items: [const PlanStep('r', StepKind.rep, StepTarget.time(60)), const PlanStep('c', StepKind.recovery, null), const PlanStep('r2', StepKind.rep, StepTarget.time(60))]));
+      return (await store.ingest(Recording(source: 'file', type: 'run', start: DateTime(2026, 11, 10, 7), elapsedSec: 699, externalId: 'a', distanceKm: 2.1, track: track(gps: false)))).id!;
+    });
+    await tester.pumpWidget(MaterialApp(home: RunPage(store: store, id: id!)));
+    Future<void> settle() async {
+      await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+      await tester.pumpAndSettle();
+    }
+
+    await settle();
+    expect(find.text('Reps'), findsNothing);
+    await tester.tap(find.text('Apply plan'));
+    await settle();
+    expect(find.text('Open'), findsNothing); // an open Step after the first: it cannot be laid over a track
+    await tester.tap(find.text('Ladder'));
+    await settle();
+    await tester.enterText(find.byType(TextField), '100');
+    await settle();
+    expect(find.text('1:00'), findsWidgets); // the warm-up end, as typed
+    expect(find.text('Rep 2'), findsOneWidget);
+    expect(find.textContaining('0.36 km · 2:00'), findsNWidgets(2)); // each rep: 120 s at 3 m/s
+    await tester.tap(find.text('Save'));
+    for (var i = 0; i < 5; i++) {
+      await settle(); // the save takes several database round trips
+    }
+    final run = await tester.runAsync(() => store.watch(id).first);
+    expect((run!.type, run.intervalPlan != null), ('interval', true));
+    expect(find.text('Reps'), findsOneWidget); // back on the Run page, now with its Steps
+    expect(find.text('Apply plan'), findsOneWidget); // and it can be applied again
     await close(tester);
   });
 }

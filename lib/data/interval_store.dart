@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import 'cardio.dart';
 import 'db.dart';
 import 'intervals.dart';
+import 'run_summary.dart' as summary show applyPlan;
 import 'track.dart';
 
 /// A saved Interval plan with its row id.
@@ -99,6 +100,14 @@ class IntervalStore {
     final id = await add(plan);
     await _cardio.edit(runId, {'interval_plan_id': id, 'interval_plan': jsonEncode(plan.toJson())});
     return id;
+  }
+
+  /// Lays [saved] over Run [runId]'s track with the warm-up ending [warmupEndSec] in (see [applyPlan]): the Steps replace the track's, and the Run
+  /// becomes an Interval run of the plan with its copy, so it joins the plan's history and Last time.
+  Future<void> applyPlan(String runId, SavedPlan saved, int warmupEndSec) async {
+    final track = (await _cardio.watchTrack(runId).first)!;
+    await _cardio.replaceSteps(runId, summary.applyPlan(track, saved.plan, warmupEndSec));
+    await _cardio.edit(runId, {'type': 'interval', 'interval_plan_id': saved.id, 'interval_plan': jsonEncode(saved.plan.toJson())});
   }
 }
 
