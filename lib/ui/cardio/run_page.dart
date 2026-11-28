@@ -10,7 +10,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../data/best_efforts.dart' show Effort;
 import '../../data/cardio.dart';
 import '../../data/db.dart';
-import '../../data/grade_adjusted.dart' show gradeAdjustedPaceSeries;
 import '../../data/hr_zones.dart';
 import '../../data/interval_store.dart' show offersApplyPlan, planOf;
 import '../../data/load.dart';
@@ -129,10 +128,11 @@ class _RunBodyState extends State<_RunBody> {
     final summary = t == null ? null : summarizeRun(t, maxHr: maxHr, plan: planOf(c), paceZones: paceZones);
     final gap = pace == null ? null : summary?.gradeAdjustedPaceSecPerKm(pace);
     final splits = summary?.splits ?? const <KmSplit>[], elevation = summary?.elevation;
+    final splitZones = [for (final s in splits) summary!.splitZone(s)];
     String meters(double? m) => m == null ? '-' : '${m.round()} m';
     final laps = summary?.laps ?? const <Lap>[];
     final chart = summary == null || summary.bars.isEmpty ? null : StepsChart(summary.bars, selected: _selected);
-    final metrics = [if (t != null) for (final m in RunMetric.values) if (chartSeries(t, m).length >= 2) m];
+    final metrics = [if (summary != null) for (final m in RunMetric.values) if (summary.series[m]!.length >= 2) m];
     final metric = metrics.contains(_metric) ? _metric : metrics.firstOrNull;
     final at = c.startedAt.toLocal();
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
@@ -150,7 +150,7 @@ class _RunBodyState extends State<_RunBody> {
           _Stat('Walking time', summary?.walkingSec == null ? '-' : formatDuration(summary!.walkingSec!)),
           _Stat('Elapsed time', c.elapsedSec == null ? '-' : formatDuration(c.elapsedSec!)),
           _Stat('Pace', pace == null ? '-' : '${formatPace(pace)} /km'),
-          if (gap != null) _Stat('GAP', '${formatPace(gap)} /km'), // grade-adjusted pace; hidden without altitude
+          if (gap != null) _Stat('GAP', '${formatPace(gap)} /km'), // grade-adjusted pace; hidden without altitude, or with one that never changes
           _Stat('Avg HR', c.avgHr?.toString() ?? '-'),
           _Stat('Max HR', c.maxHr?.toString() ?? '-'),
           _Stat('Avg cadence', c.avgCadence == null ? '-' : '${c.avgCadence!.round()} spm'),
@@ -175,27 +175,26 @@ class _RunBodyState extends State<_RunBody> {
             onSelectionChanged: (s) => setState(() => _metric = s.single),
           ),
         ),
-        _MetricChart(chartSeries(t!, metric), metric,
-            repSpansKm: metric == RunMetric.pace ? summary!.repSpansKm : const [], gap: metric == RunMetric.pace ? gradeAdjustedPaceSeries(t) : const []),
+        _MetricChart(summary!.series[metric]!, metric,
+            repSpansKm: metric == RunMetric.pace ? summary.repSpansKm : const [], gap: metric == RunMetric.pace ? summary.gapSeries : const []),
       ],
       ZoneBar(track: t, settings: widget.settings),
       if (summary != null && splits.isNotEmpty) PaceZoneBar(zones: summary.paceZones, seconds: summary.paceZoneSec),
       if (splits.isNotEmpty) TileGroup(title: 'Splits', children: [
-        for (final s in splits)
-          if (summary!.splitZone(s) case final zone)
-            ListTile(
-              dense: true,
-              leading: SizedBox(width: 56, child: Text(s.distanceM < 1000 ? '${(s.distanceM / 1000).toStringAsFixed(2)} km' : 'km ${s.index}')),
-              title: Row(children: [
-                SizedBox(width: 76, child: Text('${formatPace(s.paceSecPerKm)} /km')),
-                Expanded(child: _SplitBar(summary.splitBar(s), zone: zone)),
-              ]),
-              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                if (zone != null) SizedBox(key: const Key('split-zone'), width: 32, child: Text('Z$zone', textAlign: TextAlign.end)),
-                if (summary.splitElevation) SizedBox(width: 56, child: Text(_signedMeters(s.elevationM), textAlign: TextAlign.end)),
-                SizedBox(width: 64, child: Text(s.avgHr == null ? '' : '${s.avgHr} bpm', textAlign: TextAlign.end)),
-              ]),
-            ),
+        for (final (i, s) in splits.indexed)
+          ListTile(
+            dense: true,
+            leading: SizedBox(width: 56, child: Text(s.distanceM < 1000 ? '${(s.distanceM / 1000).toStringAsFixed(2)} km' : 'km ${s.index}')),
+            title: Row(children: [
+              SizedBox(width: 76, child: Text('${formatPace(s.paceSecPerKm)} /km')),
+              Expanded(child: _SplitBar(summary!.splitBar(s), zone: splitZones[i])),
+            ]),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (splitZones[i] case final zone?) SizedBox(key: const Key('split-zone'), width: 32, child: Text('Z$zone', textAlign: TextAlign.end)),
+              if (summary.splitElevation) SizedBox(width: 56, child: Text(_signedMeters(s.elevationM), textAlign: TextAlign.end)),
+              SizedBox(width: 64, child: Text(s.avgHr == null ? '' : '${s.avgHr} bpm', textAlign: TextAlign.end)),
+            ]),
+          ),
       ]),
       if (chart != null && summary!.rows.isNotEmpty) chart,
       if (t != null && c.type == 'interval') StepsSection(store: widget.store, run: c, summary: summary!, selected: _selected),

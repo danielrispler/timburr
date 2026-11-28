@@ -37,30 +37,15 @@ class FlatEquivalent {
   double ratio(double from, double to) => to <= from ? 1 : (at(to) - at(from)) / (to - from);
 }
 
-/// [track]'s [FlatEquivalent] over its smoothed altitude; null when it has fewer than two altitudes with distance.
+/// [track]'s [FlatEquivalent] over its smoothed altitude; null when it has fewer than two altitudes with distance, or an altitude that never
+/// changes (all zero, as some files write it): GAP would only copy the pace.
 FlatEquivalent? flatEquivalent(Track track) {
-  final pts = chartSeries(track, RunMetric.elevation, maxPoints: 1 << 30); // (km, smoothed altitude), by distance
-  if (pts.length < 2) return null;
-  final d = [for (final p in pts) p.$1 * 1000], a = [for (final p in pts) p.$2];
-  final start = d.first, end = d.last;
+  final profile = altitudeProfile(track);
+  if (profile == null || !profile.varies) return null;
+  final start = profile.startM, end = profile.endM;
   if (end <= start) return null;
-  var j = 0;
-  double altAt(double m) {
-    // m only grows within one sweep, so the search carries on from where it stopped.
-    if (m <= d[0]) return a[0];
-    if (m >= d.last) return a.last;
-    while (j > 0 && d[j] > m) {
-      j--;
-    }
-    while (d[j + 1] < m) {
-      j++;
-    }
-    final span = d[j + 1] - d[j];
-    return span <= 0 ? a[j + 1] : a[j] + (a[j + 1] - a[j]) * (m - d[j]) / span;
-  }
-
   final n = (end / _stepM).ceil();
-  final alt = [for (var k = 0; k <= n; k++) altAt(k * _stepM)];
+  final alt = [for (var k = 0; k <= n; k++) profile.at(k * _stepM)];
   double grade(double m) {
     final lo = (m - gradeWindowM / 2).clamp(start, end), hi = (m + gradeWindowM / 2).clamp(start, end);
     if (hi <= lo) return 0;
