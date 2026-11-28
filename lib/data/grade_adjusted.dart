@@ -37,10 +37,11 @@ class FlatEquivalent {
   double ratio(double from, double to) => to <= from ? 1 : (at(to) - at(from)) / (to - from);
 }
 
-/// [track]'s [FlatEquivalent] over its smoothed altitude; null when it has fewer than two altitudes with distance.
+/// [track]'s [FlatEquivalent] over its smoothed altitude; null when it has fewer than two altitudes with distance, or an altitude that never
+/// changes (all zero, as some files write it): GAP would only copy the pace.
 FlatEquivalent? flatEquivalent(Track track) {
   final profile = altitudeProfile(track);
-  if (profile == null) return null;
+  if (profile == null || !profile.varies) return null;
   final start = profile.startM, end = profile.endM;
   if (end <= start) return null;
   final n = (end / _stepM).ceil();

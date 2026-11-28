@@ -92,6 +92,9 @@ class AltitudeProfile {
   double get startM => _d.first;
   double get endM => _d.last;
 
+  /// Whether the altitude ever changes: a file with altitude all zero (or all one value) has none worth reading a grade from.
+  bool get varies => _a.any((v) => v != _a.first);
+
   /// The altitude [m] meters along, interpolated between the points around it; the first or last altitude outside them.
   double at(double m) {
     if (m <= _d.first) return _a.first;

@@ -475,8 +475,12 @@ void main() {
       return Track(time: t.time, distance: t.distance, altitude: [for (final d in t.distance!) 20 + d! * grade]);
     }
 
-    test('on a flat track it equals the pace', () {
-      expect(summarizeRun(hill(0)).gradeAdjustedPaceSecPerKm(300), closeTo(300, 1e-6));
+    test('a track whose altitude never changes (all zero, as some files write it) has none, as without altitude: it would only copy the pace', () {
+      final zero = Track(time: steady(1000).time, distance: steady(1000).distance, altitude: [for (final _ in steady(1000).time!) 0]);
+      for (final t in [zero, hill(0)]) {
+        expect(summarizeRun(t).gradeAdjustedPaceSecPerKm(300), isNull);
+        expect(gradeAdjustedPaceSeries(t), isEmpty);
+      }
     });
 
     test('uphill it is faster than the pace and downhill slower, by Minetti\'s energy cost of the grade', () {
