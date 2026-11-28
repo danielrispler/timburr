@@ -10,9 +10,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../data/cardio.dart';
 import '../../data/db.dart';
 import '../../data/hr_zones.dart';
+import '../../data/interval_store.dart' show offersApplyPlan;
 import '../../data/load.dart';
 import '../../data/run_analysis.dart';
-import '../../data/run_summary.dart' show canApplyPlanTo, summarizeRun;
+import '../../data/run_summary.dart' show summarizeRun;
 import '../../data/settings.dart';
 import '../../data/track.dart';
 import '../core/chart_axis.dart';
@@ -183,7 +184,7 @@ class _RunBodyState extends State<_RunBody> {
       ]),
       if (chart != null && summary!.rows.isNotEmpty) chart,
       if (t != null && c.type == 'interval') StepsSection(store: widget.store, run: c, track: t, selected: _selected),
-      if (t != null && canApplyPlanTo(t, applied: c.editedFields.contains('interval_plan')))
+      if (t != null && offersApplyPlan(c, t))
         TileGroup(children: [
           ListTile(
             leading: const Icon(Icons.playlist_add_check),

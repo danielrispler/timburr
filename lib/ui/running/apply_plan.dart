@@ -44,7 +44,7 @@ class _ApplyPlanPageState extends State<ApplyPlanPage> {
           onPressed: steps.isEmpty
               ? null
               : () async {
-                  await widget.store.intervals.applyPlan(widget.runId, plan!, warmup!);
+                  await widget.store.intervals.applyPlanToRun(widget.runId, plan!, warmup!);
                   if (context.mounted) Navigator.of(context).pop();
                 },
           child: const Text('Save'),
