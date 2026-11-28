@@ -50,11 +50,14 @@ class Track {
   }
 }
 
+/// The earth's mean radius in meters, for distances and offsets on a sphere.
+const earthRadiusM = 6371000.0;
+
 /// Great-circle distance in meters between two positions.
 double haversineM(double lat1, double lon1, double lat2, double lon2) {
   double rad(double d) => d * pi / 180;
   final a = pow(sin(rad(lat2 - lat1) / 2), 2) + cos(rad(lat1)) * cos(rad(lat2)) * pow(sin(rad(lon2 - lon1) / 2), 2);
-  return 2 * 6371000 * asin(sqrt(a.toDouble()));
+  return 2 * earthRadiusM * asin(sqrt(a.toDouble()));
 }
 
 /// Faster than this (m/s) between two points is a GPS or distance jump, not running.
