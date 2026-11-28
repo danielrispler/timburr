@@ -13,13 +13,14 @@ import 'package:timburr/data/recording.dart';
 import 'package:timburr/data/track.dart';
 import 'package:timburr/ui/cardio/run_page.dart';
 
-Track track({bool gps = true, bool hr = true, List<int>? laps}) => Track(
+Track track({bool gps = true, bool hr = true, bool alt = false, List<int>? laps}) => Track(
       laps: laps,
       time: [for (var i = 0; i < 700; i++) i],
       distance: [for (var i = 0; i < 700; i++) i * 3.0],
       lat: gps ? [for (var i = 0; i < 700; i++) 32.0 + i * 0.00003] : null,
       lon: gps ? [for (var i = 0; i < 700; i++) 34.8] : null,
       hr: hr ? [for (var i = 0; i < 700; i++) 150] : null,
+      altitude: alt ? [for (var i = 0; i < 700; i++) 20 + i * 0.01] : null, // climbs 7 m, 3.3 m per km
     );
 
 void main() {
@@ -34,14 +35,14 @@ void main() {
     await tester.pump(const Duration(seconds: 1)); // drift closes its stream with a zero timer
   }
 
-  Future<void> show(WidgetTester tester, {required bool gps, bool hr = true, List<int>? laps}) async {
+  Future<void> show(WidgetTester tester, {required bool gps, bool hr = true, bool alt = false, List<int>? laps}) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final db = AppDb(NativeDatabase.memory());
     addTearDown(db.close);
     final store = CardioStore(db);
-    final id = await tester.runAsync(() async => (await store.ingest(Recording(source: 'file', type: 'run', start: DateTime(2026, 11, 10, 7), elapsedSec: 699, externalId: 'a', distanceKm: 2.1, track: track(gps: gps, hr: hr, laps: laps)))).id!);
+    final id = await tester.runAsync(() async => (await store.ingest(Recording(source: 'file', type: 'run', start: DateTime(2026, 11, 10, 7), elapsedSec: 699, externalId: 'a', distanceKm: 2.1, track: track(gps: gps, hr: hr, alt: alt, laps: laps)))).id!);
     await tester.pumpWidget(MaterialApp(home: RunPage(store: store, id: id!)));
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
     await tester.pump();
@@ -56,6 +57,20 @@ void main() {
     expect(find.text('Moving time'), findsOneWidget);
     expect(find.text('km 1'), findsOneWidget);
     expect(find.text('Heart rate'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a Run with altitude shows descent, min and max and each split\'s elevation; one without shows - and no elevation', (tester) async {
+    await show(tester, gps: true, alt: true);
+    expect(find.text('Descent'), findsOneWidget);
+    expect(find.text('Min elevation'), findsOneWidget);
+    expect(find.text('27 m'), findsOneWidget); // max
+    expect(find.text('+3 m'), findsNWidgets(2)); // km 1 and km 2
+    await close(tester);
+    await show(tester, gps: true);
+    expect(find.text('Descent'), findsOneWidget);
+    expect(find.text('+3 m'), findsNothing);
+    expect(find.text('km 1'), findsOneWidget);
     await close(tester);
   });
 

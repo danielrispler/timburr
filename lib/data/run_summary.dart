@@ -165,13 +165,22 @@ class Round {
 
 /// What the Run page summary shows, built by [summarizeRun]. Later fields (bars, splits…) are added here beside [totals].
 class RunSummary {
-  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.rounds});
+  const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.rounds, required this.splits, this.elevation});
 
   /// One entry per Step kind the Run has, in the order Reps, Recovery, Warm-up, Cool-down; empty without Steps.
   final List<KindTotals> totals;
 
   /// One row per Step, in running order; empty without Steps.
   final List<StepRow> rows;
+
+  /// Km splits with their elevation change; the last may be shorter. Empty without time and distance.
+  final List<KmSplit> splits;
+
+  /// Gain, descent and min/max altitude; null when the track has no altitude.
+  final Elevation? elevation;
+
+  /// The length of [split]'s pace bar, 0 to 1: its speed as a share of the fastest split's, so longer is faster.
+  double splitBar(KmSplit split) => splits.map((s) => s.paceSecPerKm).reduce(min) / split.paceSecPerKm;
 
   /// Where each rep starts and ends on the Run page chart's distance axis, in km, in running order: the pace chart shades them. Empty without
   /// reps or without time and distance on the track.
@@ -235,7 +244,13 @@ RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan}) {
       if (stepAvgHr(track, s) case final hr)
         StepRow(s, label: stepLabel(s.kind, rep: s.kind == StepKind.rep ? ++rep : null), avgHr: hr, hrZone: hr == null || maxHr == null ? null : zoneOf(hr, maxHr)),
   ];
-  return RunSummary(totals: _totals(steps, track), rows: rows, repSpansKm: _repSpansKm(track, steps), rounds: plan == null ? const [] : _rounds(track, steps, plan));
+  return RunSummary(
+      totals: _totals(steps, track),
+      rows: rows,
+      repSpansKm: _repSpansKm(track, steps),
+      rounds: plan == null ? const [] : _rounds(track, steps, plan),
+      splits: splitsPerKm(track),
+      elevation: elevationOf(track));
 }
 
 /// [steps] grouped into the Rounds of [plan]'s Repeats: each Step matched to the plan as Last time matches them ([matchToPlan]), and each run
