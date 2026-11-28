@@ -123,10 +123,19 @@ class KindTotals {
 
 /// What the Run page summary shows, built by [summarizeRun]. Later fields (rows, Rounds, bars, splits…) are added here beside [totals].
 class RunSummary {
-  const RunSummary({required this.totals});
+  const RunSummary({required this.totals, required this.splits, this.elevation});
 
   /// One entry per Step kind the Run has, in the order Reps, Recovery, Warm-up, Cool-down; empty without Steps.
   final List<KindTotals> totals;
+
+  /// Km splits with their elevation change; the last may be shorter. Empty without time and distance.
+  final List<KmSplit> splits;
+
+  /// Gain, descent and min/max altitude; null when the track has no altitude.
+  final Elevation? elevation;
+
+  /// The length of [split]'s pace bar, 0 to 1: its speed as a share of the fastest split's, so longer is faster.
+  double splitBar(KmSplit split) => splits.map((s) => s.paceSecPerKm).reduce(min) / split.paceSecPerKm;
 
   KindTotals? totalsOf(StepKind kind) => totals.where((t) => t.kind == kind).firstOrNull;
 }
@@ -170,5 +179,5 @@ RunSummary summarizeRun(Track track) {
         fastestNumber: fastestNumber);
   }
 
-  return RunSummary(totals: [for (final k in _totalsOrder) ?totals(k)]);
+  return RunSummary(totals: [for (final k in _totalsOrder) ?totals(k)], splits: splitsPerKm(track), elevation: elevationOf(track));
 }
