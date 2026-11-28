@@ -127,6 +127,42 @@ void main() {
     expect(paths.last.last.$1, closeTo(lat0 + 300 / mPerDegLat, 1e-9));
   });
 
+  test('a 20 m GPS spike sideways is smoothed out: the marker neither lurches nor leaves the route by much', () {
+    final t = north(201); // 600 m north in 200 s
+    final mPerDegLon = mPerDegLat * cos(lat0 * pi / 180);
+    final lon = [...t.lon!]..[100] = lon0 + 11 / mPerDegLon; // one sample 11 m east and back, as in the 27 Nov run at 306 m
+    final r = Replay.of(Track(time: t.time, distance: t.distance, lat: t.lat, lon: lon, altitude: t.altitude))!;
+    const frames = 3600; // 30 s at 120 fps
+    final nominal = 600 / frames;
+    var widestStep = 0.0, widestOff = 0.0;
+    var last = r.at(0);
+    for (var i = 1; i <= frames; i++) {
+      final f = r.at(i / frames);
+      widestStep = max(widestStep, haversineM(last.lat, last.lon, f.lat, f.lon));
+      widestOff = max(widestOff, (f.lon - lon0) * mPerDegLon);
+      last = f;
+    }
+    expect(widestStep, lessThan(1.5 * nominal)); // raw, the spike moves the marker 11 m in a second: about 4x the usual step
+    expect(widestOff, lessThan(3)); // raw, 11 m
+    expect(r.at(0).lat, lat0); // the ends stay put
+    expect(r.at(1).lat, closeTo(lat0 + 600 / mPerDegLat, 1e-9));
+  });
+
+  test('the fly-in comes down from 8x the follow distance to the follow camera in 2.5 s, without a jump at either end', () {
+    expect(flyInScale(0), closeTo(flyInFromScale, 1e-9));
+    expect(flyInScale(flyInSec), closeTo(1, 1e-9));
+    expect(flyInScale(10), 1);
+    var last = flyInScale(0);
+    for (var i = 1; i <= 300; i++) { // 120 fps
+      final s = flyInScale(i / 120);
+      expect(s, lessThanOrEqualTo(last));
+      last = s;
+    }
+    expect(flyInScale(flyInSec / 2), closeTo(sqrt(flyInFromScale), 1e-9)); // halfway in time is halfway in zoom
+    expect(flyInScale(0.01), greaterThan(0.99 * flyInFromScale)); // eases out of the start
+    expect(flyInScale(flyInSec - 0.01), lessThan(1.01)); // and into the follow camera
+  });
+
   test('the camera point is found the given meters away along a bearing', () {
     final behind = offsetBy((lat0, lon0), 180, 300);
     expect(behind.$1, closeTo(lat0 - 300 / mPerDegLat, 1e-7));

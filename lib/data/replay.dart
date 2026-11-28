@@ -24,6 +24,10 @@ const replayPaceM = 100.0;
 /// then eases toward this heading over time ([CameraFollower]).
 const minHeadingWindowM = 150.0, headingWindowShare = 1 / 40;
 
+/// The replay plays along the GPS positions averaged over this many seconds each side, so a GPS spike or a noisy standing start doesn't
+/// jerk the marker and the camera: the replay plays about 1 s of a 1 s-per-point track in each frame, so raw noise shows frame to frame.
+const replaySmoothSec = 2.0;
+
 /// The Replay timeline of a Run: its positioned points with a clock to play them by. The clock is Moving time, so stops (and pauses,
 /// where the track has no points) take no replay time, while a stretch where only the GPS dropped plays at the pace it was run.
 class Replay {
@@ -40,7 +44,7 @@ class Replay {
     final lat = t.lat, lon = t.lon;
     if (lat == null || lon == null) return null;
     final stopped = {for (final s in stretchesOf(t) ?? const <Stretch>[]) s.startSec: s.stopped};
-    final clock = <double>[], time = <double>[], dist = <double>[], la = <double>[], lo = <double>[], line = <double>[];
+    final clock = <double>[], time = <double>[], dist = <double>[], rawLat = <double>[], rawLon = <double>[];
     var moving = 0.0;
     int? prev;
     for (final i in timedIndices(t)) {
@@ -49,14 +53,35 @@ class Replay {
       prev = sec;
       if (i >= lat.length || i >= lon.length || lat[i] == null || lon[i] == null) continue;
       clock.add(moving);
-      line.add(la.isEmpty ? 0 : line.last + haversineM(la.last, lo.last, lat[i]!, lon[i]!));
       time.add(t.time![i]!.toDouble());
       dist.add(t.distance![i]!);
-      la.add(lat[i]!);
-      lo.add(lon[i]!);
+      rawLat.add(lat[i]!);
+      rawLon.add(lon[i]!);
     }
-    return la.length < 2 ? null : Replay._(clock, time, dist, la, lo, line, altitudeProfile(t));
+    if (rawLat.length < 2) return null;
+    final la = _smoothed(time, rawLat), lo = _smoothed(time, rawLon), line = <double>[0];
+    for (var k = 1; k < la.length; k++) {
+      line.add(line.last + haversineM(la[k - 1], lo[k - 1], la[k], lo[k]));
+    }
+    return Replay._(clock, time, dist, la, lo, line, altitudeProfile(t));
   }
+
+  /// [v] at each of the times [t], averaged over the samples within [replaySmoothSec] each side; nearer an end the window shrinks to
+  /// the time left, so the first and last positions stay where they were.
+  static List<double> _smoothed(List<double> t, List<double> v) => [
+        for (var i = 0; i < v.length; i++)
+          () {
+            final w = min(replaySmoothSec, min(t[i] - t.first, t.last - t[i]));
+            var sum = v[i], n = 1;
+            for (var j = i - 1; j >= 0 && t[i] - t[j] <= w; j--, n++) {
+              sum += v[j];
+            }
+            for (var j = i + 1; j < v.length && t[j] - t[i] <= w; j++, n++) {
+              sum += v[j];
+            }
+            return sum / n;
+          }(),
+      ];
 
   /// The frame [fraction] (0..1) of the way through the replay.
   ReplayFrame at(double fraction) {
@@ -76,7 +101,7 @@ class Replay {
         altitudeM: _alt?.at(d), paceSecPerKm: back == null ? null : back / (replayPaceM / 1000));
   }
 
-  /// The positions the replay plays along, (lat, lon) in order: the route line it trims.
+  /// The positions the replay plays along (smoothed over [replaySmoothSec]), (lat, lon) in order: the route line it trims.
   List<(double, double)> get route => [for (var k = 0; k < _lat.length; k++) (_lat[k], _lon[k])];
 
   /// The route's positions between each (start km, end km) span of [spansKm] (the axis [RunSummary.repSpansKm] is on), ends included.
@@ -134,6 +159,17 @@ double advanceReplay(double fraction, double sec, {double speed = 1}) => min(1.0
   final lat2 = asin(sin(lat1) * cos(r) + cos(lat1) * sin(r) * cos(b));
   final lon2 = lon1 + atan2(sin(b) * sin(r) * cos(lat1), cos(r) - sin(lat1) * sin(lat2));
   return (lat2 * 180 / pi, lon2 * 180 / pi);
+}
+
+/// The fly-in before the replay plays: the follow camera starts [flyInFromScale] times as far behind and as high above the start, and
+/// comes down to its place over [flyInSec] seconds, easing in and out.
+const flyInSec = 2.5, flyInFromScale = 8.0;
+
+/// How many times its usual distance the follow camera is [sec] seconds into the fly-in: [flyInFromScale] at 0, 1 from [flyInSec] on.
+/// Geometric, so the zoom feels even all the way down.
+double flyInScale(double sec) {
+  final u = (sec / flyInSec).clamp(0.0, 1.0), eased = u * u * (3 - 2 * u);
+  return pow(flyInFromScale, 1 - eased).toDouble();
 }
 
 /// How fast the follow camera catches up with the heading and ground height it is given, in seconds of screen time: about how far it
