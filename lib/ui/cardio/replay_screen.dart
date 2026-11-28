@@ -1,34 +1,63 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:latlong2/latlong.dart';
 // Prefixed: Mapbox exports turf's Point and Position, which clash with the app's names.
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mb;
 
 import '../../config.dart';
+import '../../data/cardio.dart';
+import '../../data/replay.dart';
+import '../../data/run_summary.dart' show summarizeRun;
 import '../../data/track.dart';
 
-/// The Replay: a Run's route on Mapbox satellite imagery over 3D terrain, seen from a tilted camera.
+/// The Replay: a Run's route on Mapbox satellite imagery over 3D terrain, played back by a marker the camera follows from behind and
+/// above, with the route drawn behind it, an Interval run's reps marked, and the live pace, elevation and distance over the map.
 /// The only Mapbox map in the app; every other map stays on OpenStreetMap. Without a token, offline,
 /// or with the token refused, it says the map can't load instead of showing a blank screen.
 class ReplayScreen extends StatefulWidget {
   const ReplayScreen({super.key, required this.track, required this.route});
 
-  final Track track; // for the replay timeline (#103)
-  final List<LatLng> route; // the track's positions, at least two
+  final Track track; // for the replay timeline
+  final List<LatLng> route; // the track's positions, at least two; drawn as is when the track has no times to play by
 
   @override
   State<ReplayScreen> createState() => _ReplayScreenState();
 }
 
-const _routeSource = 'route', _routeLayer = 'route-line', _terrainSource = 'terrain';
+const _routeSource = 'route', _routeLayer = 'route-line', _aheadLayer = 'route-ahead', _terrainSource = 'terrain';
+const _repSource = 'reps', _repLayer = 'rep-line', _markerSource = 'marker', _markerLayer = 'marker-dot';
 const _routeColor = Color(0xFFFC5200); // Strava-style orange, readable on satellite imagery
+const _repColor = Color(0xFFFFD600); // yellow: under the orange line behind the marker it shows as a border, ahead of it as the line
 const _pitch = 60.0;
+const _cameraBackM = 400.0, _cameraUpM = 250.0; // the follow camera: this far behind the marker and above the ground under it
 
-class _ReplayScreenState extends State<ReplayScreen> {
+class _ReplayScreenState extends State<ReplayScreen> with SingleTickerProviderStateMixin {
   mb.MapboxMap? _map;
   String? _problem; // why the map can't load, shown over it
   int _attempt = 0; // bumped by Try again to build a fresh map
+
+  late final Replay? _replay = Replay.of(widget.track); // null when the track has no times to play by: the route is then only shown
+  late final Ticker _ticker;
+  Duration? _lastTick;
+  double _fraction = 0, _speed = 1;
+  bool _ready = false, _inFlight = false; // ready: the replay's layers are on the map
+  mb.GeoJsonSource? _marker;
+  double _ground = 0; // terrain height under the marker at the last frame
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_onTick);
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    super.dispose();
+  }
 
   void _onMapCreated(mb.MapboxMap map) => _map = map; // the SDK shows the Mapbox logo and attribution itself; left at their defaults
 
@@ -37,12 +66,86 @@ class _ReplayScreenState extends State<ReplayScreen> {
     if (map == null) return;
     await map.addStyleSource(_terrainSource, jsonEncode({'type': 'raster-dem', 'url': 'mapbox://mapbox.mapbox-terrain-dem-v1', 'tileSize': 514}));
     await map.setStyleTerrain(jsonEncode({'source': _terrainSource, 'exaggeration': 1.5}));
-    await map.addSource(mb.GeoJsonSource(id: _routeSource, data: jsonEncode(_routeGeoJson(widget.route)), lineMetrics: true));
+    final replay = _replay;
+    final route = replay == null ? widget.route : [for (final (lat, lon) in replay.route) LatLng(lat, lon)];
+    await map.addSource(mb.GeoJsonSource(id: _routeSource, data: jsonEncode(_lineGeoJson([route])), lineMetrics: true));
+    if (replay != null) {
+      // The whole route faintly, the reps over it, then the route run so far in orange, trimmed at the marker each frame.
+      await map.addLayer(mb.LineLayer(
+          id: _aheadLayer, sourceId: _routeSource, lineColor: Colors.white.toARGB32(), lineOpacity: 0.6, lineWidth: 3, lineCap: mb.LineCap.ROUND, lineJoin: mb.LineJoin.ROUND));
+      final reps = replay.paths(summarizeRun(widget.track).repSpansKm);
+      if (reps.isNotEmpty) {
+        await map.addSource(mb.GeoJsonSource(id: _repSource, data: jsonEncode(_lineGeoJson([for (final r in reps) [for (final (lat, lon) in r) LatLng(lat, lon)]]))));
+        await map.addLayer(mb.LineLayer(id: _repLayer, sourceId: _repSource, lineColor: _repColor.toARGB32(), lineWidth: 7, lineCap: mb.LineCap.ROUND, lineJoin: mb.LineJoin.ROUND));
+      }
+    }
     await map.addLayer(mb.LineLayer(
-        id: _routeLayer, sourceId: _routeSource, lineColor: _routeColor.toARGB32(), lineWidth: 4, lineCap: mb.LineCap.ROUND, lineJoin: mb.LineJoin.ROUND));
-    final camera = await map.cameraForCoordinatesPadding(
-        [for (final p in widget.route) _point(p)], mb.CameraOptions(pitch: _pitch, bearing: 0), mb.MbxEdgeInsets(top: 80, left: 40, bottom: 80, right: 40), null, null);
-    await map.setCamera(camera);
+        id: _routeLayer, sourceId: _routeSource, lineColor: _routeColor.toARGB32(), lineWidth: 4, lineCap: mb.LineCap.ROUND, lineJoin: mb.LineJoin.ROUND,
+        lineTrimOffset: replay == null ? null : [0.0, 1.0]));
+    if (replay == null) {
+      final camera = await map.cameraForCoordinatesPadding(
+          [for (final p in widget.route) _point(p)], mb.CameraOptions(pitch: _pitch, bearing: 0), mb.MbxEdgeInsets(top: 80, left: 40, bottom: 80, right: 40), null, null);
+      await map.setCamera(camera);
+      return;
+    }
+    final start = replay.at(0);
+    await map.addSource(mb.GeoJsonSource(id: _markerSource, data: jsonEncode(_pointGeoJson(start))));
+    await map.addLayer(mb.CircleLayer(
+        id: _markerLayer, sourceId: _markerSource, circleRadius: 7, circleColor: _routeColor.toARGB32(), circleStrokeWidth: 2.5, circleStrokeColor: Colors.white.toARGB32()));
+    _marker = await map.getSource(_markerSource) as mb.GeoJsonSource?;
+    // Fly from the first view down to about where the follow camera starts, then play.
+    await map.flyTo(mb.CameraOptions(center: _point(LatLng(start.lat, start.lon)), zoom: 15.5, pitch: _pitch, bearing: start.headingDeg), mb.MapAnimationOptions(duration: 2500));
+    if (!mounted || _map != map) return;
+    setState(() => _ready = true);
+    await _render(map, _fraction);
+    _play();
+  }
+
+  void _play() {
+    if (_fraction >= 1) _fraction = 0; // Play at the end plays it again
+    _lastTick = null;
+    if (!_ticker.isActive) _ticker.start();
+    setState(() {});
+  }
+
+  void _pause() {
+    _ticker.stop();
+    setState(() {});
+  }
+
+  void _onTick(Duration elapsed) {
+    final dt = elapsed - (_lastTick ?? elapsed);
+    _lastTick = elapsed;
+    setState(() => _fraction = advanceReplay(_fraction, dt.inMicroseconds / 1e6, speed: _speed));
+    if (_fraction >= 1) _ticker.stop();
+    final map = _map;
+    if (map != null && !_inFlight) unawaited(_render(map, _fraction)); // a frame is skipped while the last is still on its way to the map
+  }
+
+  /// Puts the marker, the end of the drawn line and the follow camera at [fraction] of the replay.
+  Future<void> _render(mb.MapboxMap map, double fraction) async {
+    final f = _replay!.at(fraction), runner = _point(LatLng(f.lat, f.lon));
+    final (camLat, camLon) = offsetBy((f.lat, f.lon), f.headingDeg + 180, _cameraBackM);
+    _inFlight = true;
+    try {
+      await Future.wait([
+        if (_marker case final m?) m.updateGeoJSON(jsonEncode(_pointGeoJson(f))) ?? Future.value(),
+        map.setStyleLayerProperty(_routeLayer, 'line-trim-offset', [f.lineProgress, 1.0]),
+        map.setFreeCameraOptions(
+            const mb.FreeCameraOptions().withLocation(_point(LatLng(camLat, camLon)), altitude: _ground + _cameraUpM).lookingAt(runner, altitude: _ground)),
+        map.getElevation(runner).then((e) => _ground = e ?? _ground), // null while the terrain there loads
+      ]);
+    } catch (_) {
+      // the map went away mid-frame (Try again, or the screen closed)
+    } finally {
+      _inFlight = false;
+    }
+  }
+
+  void _seek(double fraction) {
+    setState(() => _fraction = fraction);
+    final map = _map;
+    if (map != null && !_inFlight) unawaited(_render(map, fraction));
   }
 
   void _onLoadError(mb.MapLoadingErrorEventData e) {
@@ -55,23 +158,74 @@ class _ReplayScreenState extends State<ReplayScreen> {
         appBar: AppBar(title: const Text('Replay')),
         body: mapboxPublicToken.isEmpty
             ? const _Problem("This build has no Mapbox token, so the replay map can't load.")
-            : Stack(children: [
-                mb.MapWidget(
-                  key: ValueKey(_attempt),
-                  styleUri: mb.MapboxStyles.STANDARD_SATELLITE,
-                  viewport: mb.CameraViewportState(center: _point(widget.route.first), zoom: 13, pitch: _pitch),
-                  onMapCreated: _onMapCreated,
-                  onStyleLoadedListener: _onStyleLoaded,
-                  onMapLoadErrorListener: _onLoadError,
-                ),
-                if (_problem case final p?)
-                  _Problem(p, onRetry: () => setState(() {
-                        _problem = null;
-                        _map = null;
-                        _attempt++;
-                      })),
+            : Column(children: [
+                if (_replay case final r? when _ready && _problem == null) _Header(r.at(_fraction)),
+                Expanded(child: _mapStack()),
+                if (_ready && _problem == null) _controls(),
               ]),
       );
+
+  Widget _mapStack() => Stack(children: [
+        mb.MapWidget(
+          key: ValueKey(_attempt),
+          styleUri: mb.MapboxStyles.STANDARD_SATELLITE,
+          viewport: mb.CameraViewportState(center: _point(widget.route.first), zoom: 13, pitch: _pitch),
+          onMapCreated: _onMapCreated,
+          onStyleLoadedListener: _onStyleLoaded,
+          onMapLoadErrorListener: _onLoadError,
+        ),
+        if (_problem case final p?)
+          _Problem(p, onRetry: () => setState(() {
+                _ticker.stop();
+                _problem = null;
+                _map = null;
+                _marker = null;
+                _ready = false;
+                _attempt++;
+              })),
+      ]);
+
+  /// Play/pause, the scrubber and the speed, under the map so the Mapbox logo and attribution stay uncovered.
+  Widget _controls() => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(children: [
+            IconButton(
+              icon: Icon(_ticker.isActive ? Icons.pause : Icons.play_arrow),
+              tooltip: _ticker.isActive ? 'Pause' : 'Play',
+              onPressed: _ticker.isActive ? _pause : _play,
+            ),
+            Expanded(child: Slider(value: _fraction, onChanged: _seek)),
+            TextButton(onPressed: () => setState(() => _speed = _speed == 1 ? 2 : 1), child: Text(_speed == 1 ? '1x' : '2x')),
+          ]),
+        ),
+      );
+}
+
+/// The live numbers at the marker: pace over the last 100 m, elevation and distance.
+class _Header extends StatelessWidget {
+  const _Header(this.f);
+
+  final ReplayFrame f;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget stat(String label, String value) => Expanded(
+          child: Column(children: [
+            Text(value, style: Theme.of(context).textTheme.titleLarge),
+            Text(label, style: Theme.of(context).textTheme.bodySmall),
+          ]),
+        );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(children: [
+        stat('Pace', f.paceSecPerKm == null ? '-' : '${formatPace(f.paceSecPerKm!)} /km'),
+        stat('Elevation', f.altitudeM == null ? '-' : '${f.altitudeM!.round()} m'),
+        stat('Distance', '${(f.distanceM / 1000).toStringAsFixed(2)} km'),
+      ]),
+    );
+  }
 }
 
 /// What to tell Daniel when Mapbox reports [message] while loading: a refused token, or else no network.
@@ -84,13 +238,19 @@ String _loadProblem(String message) {
 
 mb.Point _point(LatLng p) => mb.Point(coordinates: mb.Position(p.longitude, p.latitude));
 
-Map<String, Object> _routeGeoJson(List<LatLng> route) => {
+/// [lines] as one GeoJSON feature: a LineString for one line (so line-progress runs along the route), else a MultiLineString.
+Map<String, Object> _lineGeoJson(List<List<LatLng>> lines) => {
       'type': 'Feature',
       'properties': <String, Object>{},
-      'geometry': {
-        'type': 'LineString',
-        'coordinates': [for (final p in route) [p.longitude, p.latitude]],
-      },
+      'geometry': lines.length == 1
+          ? {'type': 'LineString', 'coordinates': [for (final p in lines.single) [p.longitude, p.latitude]]}
+          : {'type': 'MultiLineString', 'coordinates': [for (final l in lines) [for (final p in l) [p.longitude, p.latitude]]]},
+    };
+
+Map<String, Object> _pointGeoJson(ReplayFrame f) => {
+      'type': 'Feature',
+      'properties': <String, Object>{},
+      'geometry': {'type': 'Point', 'coordinates': [f.lon, f.lat]},
     };
 
 /// The message over (or instead of) the map, with Try again when there is a map to reload.
