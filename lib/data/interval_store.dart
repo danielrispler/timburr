@@ -24,7 +24,7 @@ class HistoryEntry {
   final List<StepMark> steps;
 
   /// Its reps' totals; null when no rep has distance.
-  KindTotals? get summary => switch (summarizeRun(Track(steps: steps)).totalsOf(StepKind.rep)) {
+  KindTotals? get summary => switch (kindTotals(steps, StepKind.rep)) {
         final r? when r.avgPaceSecPerKm != null => r,
         _ => null,
       };

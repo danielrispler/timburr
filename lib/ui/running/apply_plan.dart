@@ -54,7 +54,7 @@ class _ApplyPlanPageState extends State<ApplyPlanPage> {
         stream: widget.store.intervals.watchPlans(),
         builder: (context, snap) {
           final plans = [for (final p in snap.data ?? const <SavedPlan>[]) if (canApplyPlan(p.plan)) p];
-          var rep = 0;
+          final labels = stepLabels(steps);
           return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             const Padding(padding: EdgeInsets.fromLTRB(20, 12, 20, 0), child: SectionTitle('Plan')),
             if (snap.hasData && plans.isEmpty)
@@ -80,17 +80,14 @@ class _ApplyPlanPageState extends State<ApplyPlanPage> {
               ),
             ),
             if (steps.isNotEmpty) TileGroup(title: 'Steps', children: [
-              for (final s in steps)
-                () {
-                  if (s.kind == StepKind.rep) rep++;
-                  final style = s.kind == StepKind.rep ? null : TextStyle(color: grey);
-                  return ListTile(
+              for (final (i, s) in steps.indexed)
+                if (s.kind == StepKind.rep ? null : TextStyle(color: grey) case final style)
+                  ListTile(
                     dense: true,
-                    leading: SizedBox(width: 80, child: Text(stepLabel(s.kind, rep: s.kind == StepKind.rep ? rep : null), style: style)),
+                    leading: SizedBox(width: 80, child: Text(labels[i], style: style)),
                     title: Text('${(s.meters / 1000).toStringAsFixed(2)} km · ${formatDuration(s.sec)}${s.paceSecPerKm == null ? '' : ' · ${formatPace(s.paceSecPerKm!)} /km'}', style: style),
                     trailing: Text(clock(s.startSec), style: style),
-                  );
-                }(),
+                  ),
             ]),
           ]);
         },

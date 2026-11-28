@@ -26,21 +26,6 @@ bool canApplyPlan(IntervalPlan plan) {
 bool canApplyPlanTo(Track track, {bool applied = false}) =>
     timedIndices(withGpsDistance(track)).length >= 2 && (applied || (track.steps?.length ?? 0) <= 1);
 
-/// The distance in meters on [t] [sec] seconds in, interpolated between the two [idx] points (from [timedIndices]) around it; the first or last
-/// point's distance outside them.
-double _distAt(Track t, List<int> idx, double sec) {
-  final time = t.time!, dist = t.distance!;
-  if (sec <= time[idx.first]!) return dist[idx.first]!;
-  for (var k = 1; k < idx.length; k++) {
-    final i = idx[k], p = idx[k - 1];
-    if (time[i]! >= sec) {
-      final span = time[i]! - time[p]!;
-      return span <= 0 ? dist[i]! : dist[p]! + (dist[i]! - dist[p]!) * (sec - time[p]!) / span;
-    }
-  }
-  return dist[idx.last]!;
-}
-
 /// A gap between two points longer than this, with no running across it, is a pause: a recording keeps no points while paused.
 const pauseGapSec = 10;
 
@@ -54,7 +39,7 @@ List<StepMark> applyPlan(Track track, IntervalPlan plan, int warmupEndSec) {
   if (idx.length < 2) return const [];
   final time = t.time!, dist = t.distance!;
   final end = time[idx.last]!.toDouble();
-  double distAt(double sec) => _distAt(t, idx, sec);
+  double distAt(double sec) => distAtSec(t, idx, sec);
 
   // Daniel's pauses: a recording keeps no points while paused and adds no distance over one.
   final pauses = <(double, double)>[];
@@ -167,17 +152,23 @@ class StepRow {
   double? get paceSecPerKm => step.paceSecPerKm;
 }
 
+/// Something with totals per Step kind, looked up by kind.
+mixin HasKindTotals {
+  List<KindTotals> get totals;
+
+  KindTotals? totalsOf(StepKind kind) => totals.where((t) => t.kind == kind).firstOrNull;
+}
+
 /// One Round of a Repeat on a planned Interval run: its number in its Repeat from 1, the rows it spans ([first] to [last] in [RunSummary.rows])
 /// and its own totals per Step kind.
-class Round {
+class Round with HasKindTotals {
   const Round(this.number, {required this.first, required this.last, required this.totals});
 
   final int number, first, last;
 
   /// One entry per Step kind the Round ran, in the order of [RunSummary.totals].
+  @override
   final List<KindTotals> totals;
-
-  KindTotals? totalsOf(StepKind kind) => totals.where((t) => t.kind == kind).firstOrNull;
 
   /// The time and distance of all the Round's Steps.
   int get sec => totals.fold(0, (n, t) => n + t.sec);
@@ -206,13 +197,14 @@ class StepBar {
 }
 
 /// What the Run page shows of a Run's track, built by [summarizeRun]: the page renders it and computes nothing itself.
-class RunSummary {
+class RunSummary with HasKindTotals {
   const RunSummary({required this.totals, required this.rows, required this.repSpansKm, required this.rounds, required this.splits, this.elevation, required this.laps, required this.bars, this.onTargetPct});
 
   /// The Steps chart: one bar per row, or per Lap on a Run with Laps and no Steps; empty with neither. On an Interval run, bar i is row i.
   final List<StepBar> bars;
 
   /// One entry per Step kind the Run has, in the order Reps, Recovery, Warm-up, Cool-down; empty without Steps.
+  @override
   final List<KindTotals> totals;
 
   /// One row per Step, in running order; empty without Steps.
@@ -243,49 +235,43 @@ class RunSummary {
 
   /// The share of the reps that were judged against a Target pace (see [StepRow.fit]) that were on target, in whole percent; null when none was.
   final int? onTargetPct;
-
-  KindTotals? totalsOf(StepKind kind) => totals.where((t) => t.kind == kind).firstOrNull;
 }
 
 /// The order the totals are shown in: the hard part first.
 const _totalsOrder = [StepKind.rep, StepKind.recovery, StepKind.warmup, StepKind.cooldown];
 
-/// The totals of each Step kind among [steps], in [_totalsOrder], with HR from [track].
-List<KindTotals> _totals(List<StepMark> steps, Track track) {
-  final time = track.time, hr = track.hr;
-  KindTotals? totals(StepKind kind) {
-    final of = [for (final s in steps) if (s.kind == kind) s];
-    if (of.isEmpty) return null;
-    var paceSec = 0, hrSum = 0, hrN = 0;
-    var paceM = 0.0;
-    StepMark? fastest;
-    int? fastestNumber;
-    for (final (i, s) in of.indexed) {
-      final pace = s.paceSecPerKm;
-      if (pace == null) continue;
-      paceSec += s.sec;
-      paceM += s.meters;
-      if (fastest == null || pace < fastest.paceSecPerKm!) (fastest, fastestNumber) = (s, i + 1);
-    }
-    if (time != null && hr != null) {
-      for (var i = 0; i < time.length && i < hr.length; i++) {
-        final at = time[i], bpm = hr[i];
-        if (at == null || bpm == null || !of.any((s) => at >= s.startSec && at < s.endSec)) continue;
-        hrSum += bpm;
-        hrN++;
-      }
-    }
-    return KindTotals(kind,
-        count: of.length,
-        sec: of.fold(0, (n, s) => n + s.sec),
-        meters: of.fold(0.0, (n, s) => n + s.meters),
-        avgPaceSecPerKm: paceM > 0 ? paceSec / (paceM / 1000) : null,
-        avgHr: hrN == 0 ? null : (hrSum / hrN).round(),
-        fastest: fastest,
-        fastestNumber: fastestNumber);
+/// The totals of the [kind] Steps among [steps], with HR from [track] when given; null when there is none of them.
+KindTotals? kindTotals(List<StepMark> steps, StepKind kind, {Track? track}) {
+  final of = [for (final s in steps) if (s.kind == kind) s];
+  if (of.isEmpty) return null;
+  var paceSec = 0;
+  var paceM = 0.0;
+  StepMark? fastest;
+  int? fastestNumber;
+  for (final (i, s) in of.indexed) {
+    final pace = s.paceSecPerKm;
+    if (pace == null) continue;
+    paceSec += s.sec;
+    paceM += s.meters;
+    if (fastest == null || pace < fastest.paceSecPerKm!) (fastest, fastestNumber) = (s, i + 1);
   }
+  return KindTotals(kind,
+      count: of.length,
+      sec: of.fold(0, (n, s) => n + s.sec),
+      meters: of.fold(0.0, (n, s) => n + s.meters),
+      avgPaceSecPerKm: paceM > 0 ? paceSec / (paceM / 1000) : null,
+      avgHr: track == null ? null : stepsAvgHr(track, of),
+      fastest: fastest,
+      fastestNumber: fastestNumber);
+}
 
-  return [for (final k in _totalsOrder) ?totals(k)];
+/// The totals of each Step kind among [steps], in [_totalsOrder], with HR from [track].
+List<KindTotals> _totals(List<StepMark> steps, Track track) => [for (final k in _totalsOrder) ?kindTotals(steps, k, track: track)];
+
+/// Each of [steps]' labels as the Steps table shows them: reps numbered in running order ("Rep 3"), the others by kind ("Recovery").
+List<String> stepLabels(List<StepMark> steps) {
+  var rep = 0;
+  return [for (final s in steps) stepLabel(s.kind, rep: s.kind == StepKind.rep ? ++rep : null)];
 }
 
 /// The Run page summary of a Run with [track] (its points and its Steps as run). [maxHr]: the Max HR in force, for each Step's HR zone.
@@ -294,12 +280,12 @@ RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan}) {
   final steps = track.steps ?? const <StepMark>[];
   final planned = plan?.steps ?? const <PlannedStep>[];
   final match = matchToPlan(planned, steps);
-  var rep = 0;
+  final labels = stepLabels(steps);
   final rows = [
     for (final (i, s) in steps.indexed)
       if (stepAvgHr(track, s) case final hr)
         StepRow(s,
-            label: stepLabel(s.kind, rep: s.kind == StepKind.rep ? ++rep : null),
+            label: labels[i],
             avgHr: hr,
             hrZone: hr == null || maxHr == null ? null : zoneOf(hr, maxHr),
             targetPaceSecPerKm: match[i] == null ? null : planned[match[i]!].step.pace),
@@ -310,7 +296,7 @@ RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan}) {
       totals: _totals(steps, track),
       rows: rows,
       repSpansKm: _repSpansKm(track, steps),
-      rounds: plan == null ? const [] : _rounds(track, steps, plan),
+      rounds: plan == null ? const [] : _rounds(track, steps, plan, match),
       splits: splitsPerKm(track),
       elevation: elevationOf(track),
       laps: laps,
@@ -320,9 +306,9 @@ RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan}) {
       onTargetPct: judged.isEmpty ? null : (100 * judged.where((f) => f == TargetFit.onTarget).length / judged.length).round());
 }
 
-/// [steps] grouped into the Rounds of [plan]'s Repeats: each Step matched to the plan as Last time matches them ([matchToPlan]), and each run
-/// of consecutive Steps from the same Round of the same Repeat made one [Round].
-List<Round> _rounds(Track track, List<StepMark> steps, IntervalPlan plan) {
+/// [steps] grouped into the Rounds of [plan]'s Repeats: each Step matched to the plan as Last time matches them ([match], from [matchToPlan]),
+/// and each run of consecutive Steps from the same Round of the same Repeat made one [Round].
+List<Round> _rounds(Track track, List<StepMark> steps, IntervalPlan plan, List<int?> match) {
   // The (Repeat, Round) of each of plan.steps, in the order IntervalPlan.steps writes them out; null outside a Repeat.
   final roundOf = <(int, int)?>[];
   for (final (r, item) in plan.items.indexed) {
@@ -337,7 +323,7 @@ List<Round> _rounds(Track track, List<StepMark> steps, IntervalPlan plan) {
         }
     }
   }
-  final keys = [for (final j in matchToPlan(plan.steps, steps)) j == null ? null : roundOf[j]];
+  final keys = [for (final j in match) j == null ? null : roundOf[j]];
   final out = <Round>[];
   for (var i = 0; i < steps.length;) {
     final key = keys[i];
@@ -369,6 +355,6 @@ List<(double, double)> _repSpansKm(Track track, List<StepMark> steps) {
   if (idx.length < 2) return const [];
   return [
     for (final s in steps)
-      if (s.kind == StepKind.rep) (_distAt(t, idx, s.startSec.toDouble()) / 1000, _distAt(t, idx, s.endSec.toDouble()) / 1000),
+      if (s.kind == StepKind.rep) (distAtSec(t, idx, s.startSec) / 1000, distAtSec(t, idx, s.endSec) / 1000),
   ];
 }
