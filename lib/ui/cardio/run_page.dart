@@ -145,6 +145,7 @@ class _RunBodyState extends State<_RunBody> {
         child: Wrap(spacing: 8, runSpacing: 8, children: [
           _Stat('Distance', c.distanceKm == null ? '-' : '${c.distanceKm!.toStringAsFixed(2)} km'),
           _Stat('Moving time', formatDuration(c.durationSec)),
+          _Stat('Walking time', summary?.walkingSec == null ? '-' : formatDuration(summary!.walkingSec!)),
           _Stat('Elapsed time', c.elapsedSec == null ? '-' : formatDuration(c.elapsedSec!)),
           _Stat('Pace', pace == null ? '-' : '${formatPace(pace)} /km'),
           _Stat('Avg HR', c.avgHr?.toString() ?? '-'),
