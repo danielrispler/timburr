@@ -322,6 +322,32 @@ void main() {
       expect(bars[0].header, 'Rep 1 · 4:36 /km · 172 bpm');
       expect(bars[1].header, 'Recovery');
     });
+
+    // Threshold 5:00 /km: Zone 1 from 6:27 /km, Zone 3 5:18-5:42, Zone 5 4:30-4:57, Zone 6 faster than 4:30.
+    final zones = paceZonesAt([(cardioId: 'old', distanceM: 10000, seconds: 3000.0, startedAt: DateTime.utc(2026, 11, 1))], DateTime.utc(2026, 11, 27))!;
+
+    test('with pace zones, each bar has the zone of its pace, and none without a pace or without zones', () {
+      final steps = [m(StepKind.warmup, 0, 300, 900), m(StepKind.rep, 300, 420, 480), m(StepKind.recovery, 420, 520, 250), m(StepKind.rep, 520, 580, 0)];
+      final track = Track(time: [0, 580], steps: steps);
+      expect([for (final b in summarizeRun(track, paceZones: zones).bars) b.paceZone], [3, 6, 1, null]); // 5:33, 4:10, 6:40 /km, no distance
+      expect([for (final b in summarizeRun(track).bars) b.paceZone], [null, null, null, null]);
+      final laps = Track(time: [10, 110, 210, 310], distance: [0, 300, 900, 1200], laps: [110, 250]);
+      expect([for (final b in summarizeRun(laps, paceZones: zones).bars) b.paceZone], [3, 6, 3]); // 5:33, 3:14, 5:33 /km
+    });
+
+    test("with pace zones, a bar's header adds its zone after its pace", () {
+      final track = Track(time: [0, 50, 150], hr: [172, 172, null], steps: [m(StepKind.rep, 0, 120, 434.8), m(StepKind.recovery, 120, 180, 0)]);
+      final bars = summarizeRun(track, paceZones: zones).bars;
+      expect(bars[0].header, 'Rep 1 · 4:36 /km · Zone 5 · VO2 Max · 172 bpm');
+      expect(bars[1].header, 'Recovery');
+    });
+
+    test('with pace zones, each km split has the zone of its pace; without, none', () {
+      final s = summarizeRun(Track(time: [0, 333, 583], distance: [0, 1000, 2000]), paceZones: zones); // 5:33 then 4:10 /km
+      expect([for (final k in s.splits) s.splitZone(k)], [3, 6]);
+      final none = summarizeRun(Track(time: [0, 333, 583], distance: [0, 1000, 2000]));
+      expect([for (final k in none.splits) none.splitZone(k)], [null, null]);
+    });
   });
 
   group('Rounds', () {

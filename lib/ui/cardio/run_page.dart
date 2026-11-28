@@ -181,18 +181,20 @@ class _RunBodyState extends State<_RunBody> {
       if (summary != null && splits.isNotEmpty) PaceZoneBar(zones: summary.paceZones, seconds: summary.paceZoneSec),
       if (splits.isNotEmpty) TileGroup(title: 'Splits', children: [
         for (final s in splits)
-          ListTile(
-            dense: true,
-            leading: SizedBox(width: 56, child: Text(s.distanceM < 1000 ? '${(s.distanceM / 1000).toStringAsFixed(2)} km' : 'km ${s.index}')),
-            title: Row(children: [
-              SizedBox(width: 76, child: Text('${formatPace(s.paceSecPerKm)} /km')),
-              Expanded(child: _SplitBar(summary!.splitBar(s))),
-            ]),
-            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (summary.splitElevation) SizedBox(width: 56, child: Text(_signedMeters(s.elevationM), textAlign: TextAlign.end)),
-              SizedBox(width: 64, child: Text(s.avgHr == null ? '' : '${s.avgHr} bpm', textAlign: TextAlign.end)),
-            ]),
-          ),
+          if (summary!.splitZone(s) case final zone)
+            ListTile(
+              dense: true,
+              leading: SizedBox(width: 56, child: Text(s.distanceM < 1000 ? '${(s.distanceM / 1000).toStringAsFixed(2)} km' : 'km ${s.index}')),
+              title: Row(children: [
+                SizedBox(width: 76, child: Text('${formatPace(s.paceSecPerKm)} /km')),
+                Expanded(child: _SplitBar(summary.splitBar(s), zone: zone)),
+              ]),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (zone != null) SizedBox(key: const Key('split-zone'), width: 32, child: Text('Z$zone', textAlign: TextAlign.end)),
+                if (summary.splitElevation) SizedBox(width: 56, child: Text(_signedMeters(s.elevationM), textAlign: TextAlign.end)),
+                SizedBox(width: 64, child: Text(s.avgHr == null ? '' : '${s.avgHr} bpm', textAlign: TextAlign.end)),
+              ]),
+            ),
       ]),
       if (chart != null && summary!.rows.isNotEmpty) chart,
       if (t != null && c.type == 'interval') StepsSection(store: widget.store, run: c, summary: summary!, selected: _selected),
@@ -226,18 +228,19 @@ class _RunBodyState extends State<_RunBody> {
 /// A split's elevation change as "+12 m", "-3 m" or "0 m"; empty without altitude.
 String _signedMeters(double? m) => m == null ? '' : '${m.round() > 0 ? '+' : ''}${m.round()} m';
 
-/// A split's pace bar: [share] of the row's width, longer is faster.
+/// A split's pace bar: [share] of the row's width, longer is faster, in the colour of its pace [zone] when it has one.
 class _SplitBar extends StatelessWidget {
-  const _SplitBar(this.share);
+  const _SplitBar(this.share, {this.zone});
 
   final double share;
+  final int? zone;
 
   @override
   Widget build(BuildContext context) => Align(
         alignment: Alignment.centerLeft,
         child: FractionallySizedBox(
           widthFactor: share.clamp(0.0, 1.0),
-          child: Container(height: 8, decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary, borderRadius: BorderRadius.circular(4))),
+          child: Container(height: 8, decoration: BoxDecoration(color: zone == null ? Theme.of(context).colorScheme.primary : paceZoneColors[zone! - 1], borderRadius: BorderRadius.circular(4))),
         ),
       );
 }

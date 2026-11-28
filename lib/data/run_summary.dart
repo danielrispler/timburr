@@ -179,7 +179,7 @@ class Round with HasKindTotals {
 
 /// One bar of the Steps chart: a Step (or a Lap of a Run with Laps) as wide as it lasted and as tall as its pace.
 class StepBar {
-  const StepBar({required this.startSec, required this.sec, required this.label, this.kind, this.paceSecPerKm, this.avgHr});
+  const StepBar({required this.startSec, required this.sec, required this.label, this.kind, this.paceSecPerKm, this.avgHr, this.paceZone});
 
   /// Where it starts and how long it lasted on the run's clock (pauses included, so the bars tile the run), in seconds.
   final int startSec, sec;
@@ -194,8 +194,16 @@ class StepBar {
   final double? paceSecPerKm;
   final int? avgHr;
 
-  /// "Rep 3 · 4:36 /km · 172 bpm", leaving out the pace or HR it has not.
-  String get header => [label, if (paceSecPerKm != null) '${formatPace(paceSecPerKm!)} /km', if (avgHr != null) '$avgHr bpm'].join(' · ');
+  /// The pace zone, 1 to 6, of [paceSecPerKm] in the zones in force at the Run's start; null without a pace or without pace zones.
+  final int? paceZone;
+
+  /// "Rep 3 · 4:36 /km · Zone 4 · Threshold · 172 bpm", leaving out the pace, zone or HR it has not.
+  String get header => [
+        label,
+        if (paceSecPerKm != null) '${formatPace(paceSecPerKm!)} /km',
+        if (paceZone != null) paceZoneLabel(paceZone!),
+        if (avgHr != null) '$avgHr bpm',
+      ].join(' · ');
 }
 
 /// What the Run page shows of a Run's track, built by [summarizeRun]: the page renders it and computes nothing itself.
@@ -226,6 +234,9 @@ class RunSummary with HasKindTotals {
 
   /// The length of [split]'s pace bar, 0 to 1: its speed as a share of the fastest split's, so longer is faster.
   double splitBar(KmSplit split) => splits.map((s) => s.paceSecPerKm).reduce(min) / split.paceSecPerKm;
+
+  /// The pace zone, 1 to 6, of [split]'s pace; null without [paceZones].
+  int? splitZone(KmSplit split) => paceZones?.zoneOf(split.paceSecPerKm);
 
   /// Where each rep starts and ends on the Run page chart's distance axis, in km, in running order: the pace chart shades them. Empty without
   /// reps or without time and distance on the track.
@@ -293,7 +304,7 @@ List<String> stepLabels(List<StepMark> steps) {
 
 /// The Run page summary of a Run with [track] (its points and its Steps as run). [maxHr]: the Max HR in force, for each Step's HR zone.
 /// [plan]: the Run's copy of its Interval plan, for each Step's Target pace and the Rounds; null for a free run. [paceZones]: the pace zones in
-/// force at the Run's start ([paceZonesAt]), for the time in each zone.
+/// force at the Run's start ([paceZonesAt]), for the time in each zone and the zone of each bar and split.
 RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan, PaceZones? paceZones}) {
   final steps = track.steps ?? const <StepMark>[];
   final planned = plan?.steps ?? const <PlannedStep>[];
@@ -318,8 +329,10 @@ RunSummary summarizeRun(Track track, {int? maxHr, IntervalPlan? plan, PaceZones?
       splits: splitsPerKm(track),
       elevation: elevationOf(track),
       laps: laps,
-      bars: rows.isEmpty ? _lapBars(track, laps) : [
-        for (final r in rows) StepBar(startSec: r.step.startSec, sec: r.step.endSec - r.step.startSec, label: r.label, kind: r.kind, paceSecPerKm: r.paceSecPerKm, avgHr: r.avgHr),
+      bars: rows.isEmpty ? _lapBars(track, laps, paceZones) : [
+        for (final r in rows)
+          StepBar(startSec: r.step.startSec, sec: r.step.endSec - r.step.startSec, label: r.label, kind: r.kind, paceSecPerKm: r.paceSecPerKm, avgHr: r.avgHr,
+              paceZone: _zoneOf(paceZones, r.paceSecPerKm)),
       ],
       paceZones: paceZones,
       paceZoneSec: paceZones == null ? null : paceZoneSeconds(track, paceZones),
@@ -359,14 +372,18 @@ List<Round> _rounds(Track track, List<StepMark> steps, IntervalPlan plan, List<i
   return out;
 }
 
-/// The Steps chart of a Run with [laps]: one bar per Lap.
-List<StepBar> _lapBars(Track track, List<Lap> laps) => [
+/// The pace zone of [pace] in [zones]; null without either.
+int? _zoneOf(PaceZones? zones, double? pace) => zones == null || pace == null ? null : zones.zoneOf(pace);
+
+/// The Steps chart of a Run with [laps]: one bar per Lap, in [zones] when given.
+List<StepBar> _lapBars(Track track, List<Lap> laps, PaceZones? zones) => [
       for (final l in laps)
         StepBar(
             startSec: l.startSec,
             sec: l.durationSec,
             label: 'Lap ${l.index}',
             paceSecPerKm: l.paceSecPerKm,
+            paceZone: _zoneOf(zones, l.paceSecPerKm),
             avgHr: stepAvgHr(track, StepMark(StepKind.rep, l.startSec, l.startSec + l.durationSec, l.durationSec, l.distanceM ?? 0))),
     ];
 
