@@ -94,14 +94,15 @@ void main() {
   test('on a sharp turn the heading turns smoothly through it instead of snapping at the corner', () {
     final r = Replay.of(rightTurn())!; // corner at 399 m of 798 m
     ReplayFrame atM(double m) => r.at(m / 798);
-    expect(atM(399 - 60).headingDeg, closeTo(0, 1e-6)); // still heading north
-    expect(atM(399 + 60).headingDeg, closeTo(90, 0.1)); // heading east
+    expect(atM(399 - 160).headingDeg, closeTo(0, 1e-6)); // still heading north: the window reaches 150 m each side
+    expect(atM(399 - 140).headingDeg, greaterThan(1)); // already turning
+    expect(atM(399 + 160).headingDeg, closeTo(90, 0.1)); // heading east
     expect(atM(399).headingDeg, closeTo(45, 0.5));
-    var last = atM(399 - 60).headingDeg;
-    for (var m = 399 - 59.0; m <= 399 + 60; m++) {
+    var last = atM(399 - 160).headingDeg;
+    for (var m = 399 - 159.0; m <= 399 + 160; m++) {
       final h = atM(m).headingDeg;
       expect(h, greaterThanOrEqualTo(last - 1e-9));
-      expect(h - last, lessThan(3)); // a few degrees per meter at most; a raw GPS heading jumps 90 at the corner
+      expect(h - last, lessThan(1)); // under a degree per meter; a raw GPS heading jumps 90 at the corner
       last = h;
     }
   });
@@ -136,5 +137,55 @@ void main() {
   test('a track with fewer than two positions has no replay', () {
     expect(Replay.of(north(1)), isNull);
     expect(Replay.of(Track(time: [0, 1], distance: [0, 3])), isNull);
+  });
+
+  test('the camera turns to a steady heading and settles there without overshooting it', () {
+    final c = CameraFollower(bearingDeg: 0, groundM: 0);
+    var last = 0.0;
+    for (var i = 0; i < 600; i++) { // 10 s at 60 Hz
+      c.step(90, 0, 1 / 60);
+      expect(c.bearingDeg, greaterThanOrEqualTo(last - 1e-9));
+      expect(c.bearingDeg, lessThanOrEqualTo(90 + 1e-9));
+      last = c.bearingDeg;
+    }
+    expect(c.bearingDeg, closeTo(90, 0.1));
+  });
+
+  test('from 359 to 1 degree the camera turns 2 degrees through north, not 358 the long way round', () {
+    final c = CameraFollower(bearingDeg: 359, groundM: 0);
+    double offNorth(double b) => min(b, 360 - b);
+    for (var i = 0; i < 300; i++) {
+      c.step(1, 0, 1 / 60);
+      expect(offNorth(c.bearingDeg), lessThanOrEqualTo(1 + 1e-9));
+    }
+    expect(c.bearingDeg, closeTo(1, 0.05));
+  });
+
+  test('a GPS zig-zag that swings the heading 20 degrees for a fifth of a second moves the camera only a few degrees', () {
+    final c = CameraFollower(bearingDeg: 0, groundM: 0);
+    var widest = 0.0;
+    for (var i = 0; i < 300; i++) { // 5 s at 60 Hz; the zig is frames 60 to 71
+      c.step(i >= 60 && i < 72 ? 20 : 0, 0, 1 / 60);
+      widest = max(widest, min(c.bearingDeg, 360 - c.bearingDeg));
+    }
+    expect(widest, lessThan(4)); // the target jumped 20
+    expect(widest, greaterThan(0));
+    expect(min(c.bearingDeg, 360 - c.bearingDeg), lessThan(0.5)); // and it settles back
+  });
+
+  test('the camera follows the same path at 60 and 120 frames a second', () {
+    (double, double) run(int hz) {
+      final c = CameraFollower(bearingDeg: 0, groundM: 100);
+      for (var i = 0; i < 3 * hz; i++) {
+        final t = i / hz;
+        c.step(min(t, 1.5) * 60, 100 + t * 10, 1 / hz); // the heading turns 90 degrees in 1.5 s while the ground climbs 10 m/s
+      }
+      return (c.bearingDeg, c.groundM);
+    }
+    final (b60, g60) = run(60);
+    final (b120, g120) = run(120);
+    expect(b60, greaterThan(45)); // it has moved a long way
+    expect(b120, closeTo(b60, 0.5));
+    expect(g120, closeTo(g60, 0.1));
   });
 }

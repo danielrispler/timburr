@@ -146,7 +146,7 @@ class _RunBodyState extends State<_RunBody> {
             child: FilledButton.tonalIcon(
               icon: const Icon(Icons.threed_rotation),
               label: const Text('Replay'),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReplayScreen(track: t, repSpansKm: summary!.repSpansKm))),
+              onPressed: () => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(builder: (_) => ReplayScreen(track: t, repSpansKm: summary!.repSpansKm))),
             ),
           ),
         ]),

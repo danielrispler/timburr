@@ -44,9 +44,11 @@ class _ReplayScreenState extends State<ReplayScreen> with SingleTickerProviderSt
   late final Ticker _ticker;
   Duration? _lastTick;
   double _fraction = 0, _speed = 1;
-  bool _ready = false, _inFlight = false; // ready: the replay's layers are on the map
+  bool _ready = false; // the replay's layers are on the map
+  int _inFlight = 0; // frames sent to the map and not yet applied
   mb.GeoJsonSource? _marker;
-  double _ground = 0; // terrain height under the marker at the last frame
+  double _ground = 0; // terrain height under the marker, as the map last reported it
+  CameraFollower? _camera; // set once the fly-in ends
 
   @override
   void initState() {
@@ -65,6 +67,12 @@ class _ReplayScreenState extends State<ReplayScreen> with SingleTickerProviderSt
   Future<void> _onStyleLoaded(mb.StyleLoadedEventData _) async {
     final map = _map;
     if (map == null) return;
+    try {
+      // Points of interest and transit stops crowd the satellite view; road and place names stay.
+      await map.setStyleImportConfigProperties('basemap', {'showPointOfInterestLabels': false, 'showTransitLabels': false});
+    } on PlatformException catch (e) {
+      debugPrint('Replay labels not hidden: $e');
+    }
     await map.addStyleSource(_terrainSource, jsonEncode({'type': 'raster-dem', 'url': 'mapbox://mapbox.mapbox-terrain-dem-v1', 'tileSize': 514}));
     await map.setStyleTerrain(jsonEncode({'source': _terrainSource, 'exaggeration': 1.5}));
     final replay = _replay;
@@ -97,8 +105,11 @@ class _ReplayScreenState extends State<ReplayScreen> with SingleTickerProviderSt
     // Fly from the first view down to about where the follow camera starts, then play.
     await map.flyTo(mb.CameraOptions(center: _point(LatLng(start.lat, start.lon)), zoom: 15.5, pitch: _pitch, bearing: start.headingDeg), mb.MapAnimationOptions(duration: 2500));
     if (!mounted || _map != map) return;
+    _ground = await map.getElevation(_point(LatLng(start.lat, start.lon))) ?? 0;
+    if (!mounted || _map != map) return;
+    _camera = CameraFollower(bearingDeg: start.headingDeg, groundM: _ground);
     setState(() => _ready = true);
-    await _render(map, _fraction);
+    _render(map, _fraction);
     _play();
   }
 
@@ -114,41 +125,47 @@ class _ReplayScreenState extends State<ReplayScreen> with SingleTickerProviderSt
     setState(() {});
   }
 
+  /// Every frame: moves the replay on by the real time since the last frame, eases the camera by the same time, and sends the frame.
   void _onTick(Duration elapsed) {
-    final dt = elapsed - (_lastTick ?? elapsed);
+    final dt = (elapsed - (_lastTick ?? elapsed)).inMicroseconds / 1e6;
     _lastTick = elapsed;
-    setState(() => _fraction = advanceReplay(_fraction, dt.inMicroseconds / 1e6, speed: _speed));
+    setState(() => _fraction = advanceReplay(_fraction, dt, speed: _speed));
     if (_fraction >= 1) _ticker.stop();
     final map = _map;
-    if (map != null && !_inFlight) unawaited(_render(map, _fraction)); // a frame is skipped while the last is still on its way to the map
+    if (map != null) _render(map, _fraction, dt: dt);
   }
 
-  /// Puts the marker, the end of the drawn line and the follow camera at [fraction] of the replay.
-  Future<void> _render(mb.MapboxMap map, double fraction) async {
-    final f = _replay!.at(fraction), runner = _point(LatLng(f.lat, f.lon));
-    final (camLat, camLon) = offsetBy((f.lat, f.lon), f.headingDeg + 180, _cameraBackM);
-    _inFlight = true;
-    try {
-      await Future.wait([
-        if (_marker case final m?) m.updateGeoJSON(jsonEncode(_pointGeoJson(f))) ?? Future.value(),
-        map.setStyleLayerProperty(_routeLayer, 'line-trim-offset', [f.lineProgress, 1.0]),
-        map.setFreeCameraOptions(
-            const mb.FreeCameraOptions().withLocation(_point(LatLng(camLat, camLon)), altitude: _ground + _cameraUpM).lookingAt(runner, altitude: _ground)),
-        map.getElevation(runner).then((e) => _ground = e ?? _ground), // null while the terrain there loads
-      ]);
-    } on PlatformException {
-      // the map went away mid-frame (Try again, or the screen closed)
-    } catch (e) {
-      debugPrint('Replay frame failed: $e');
-    } finally {
-      _inFlight = false;
-    }
+  /// Puts the marker, the end of the drawn line and the follow camera at [fraction] of the replay, [dt] seconds after the last frame.
+  /// It doesn't wait for the map: each frame is sent as soon as it is made, so none is dropped while the last is applied. Only when the
+  /// map falls more than two frames behind is a frame left out, so calls can't pile up.
+  void _render(mb.MapboxMap map, double fraction, {double dt = 0}) {
+    final f = _replay!.at(fraction), camera = _camera;
+    if (camera == null) return;
+    camera.step(f.headingDeg, _ground, dt);
+    if (_inFlight >= 2) return;
+    final runner = _point(LatLng(f.lat, f.lon)), ground = camera.groundM;
+    final (camLat, camLon) = offsetBy((f.lat, f.lon), camera.bearingDeg + 180, _cameraBackM);
+    final attempt = _attempt;
+    _inFlight++;
+    unawaited(Future.wait([
+      if (_marker case final m?) m.updateGeoJSON(jsonEncode(_pointGeoJson(f))) ?? Future.value(),
+      map.setStyleLayerProperty(_routeLayer, 'line-trim-offset', [f.lineProgress, 1.0]),
+      map.setFreeCameraOptions(
+          const mb.FreeCameraOptions().withLocation(_point(LatLng(camLat, camLon)), altitude: ground + _cameraUpM).lookingAt(runner, altitude: ground)),
+      map.getElevation(runner).then((e) => _ground = e ?? _ground), // null while the terrain there loads
+    ]).then((_) {}, onError: (Object e) {
+      // a PlatformException: the map went away mid-frame (Try again, or the screen closed)
+      if (e is! PlatformException) debugPrint('Replay frame failed: $e');
+    }).whenComplete(() => attempt == _attempt ? _inFlight-- : null)); // Try again started the count over
   }
 
+  /// A scrub jumps the camera to the new place instead of easing it there.
   void _seek(double fraction) {
     setState(() => _fraction = fraction);
     final map = _map;
-    if (map != null && !_inFlight) unawaited(_render(map, fraction));
+    if (map == null || _camera == null) return;
+    _camera = CameraFollower(bearingDeg: _replay!.at(fraction).headingDeg, groundM: _ground);
+    _render(map, fraction);
   }
 
   void _onLoadError(mb.MapLoadingErrorEventData e) {
@@ -183,6 +200,8 @@ class _ReplayScreenState extends State<ReplayScreen> with SingleTickerProviderSt
                 _problem = null;
                 _map = null;
                 _marker = null;
+                _camera = null;
+                _inFlight = 0;
                 _ready = false;
                 _attempt++;
               })),
