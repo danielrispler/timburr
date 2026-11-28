@@ -21,10 +21,10 @@ int? _movingFromName(RegExpMatch m) {
 }
 
 /// Turns parsed points into a [Recording] (source `file`) using the Strava file-name rules, shared by the TCX and GPX readers. [distanceM] is the total.
-/// [lapStarts] are the file's lap starts; each one inside the track after its start becomes a Lap mark.
+/// [lapStarts] are the file's lap starts; each one inside the track after its start becomes a Lap mark. [cad] is cadence in steps a minute, when the file has it.
 ParsedFile buildRunFile(String fileName, String externalId,
     {required List<DateTime> time, required List<double?> dist, required List<double?> lat, required List<double?> lon, required List<double?> alt, required List<int?> hr, required double distanceM,
-    List<DateTime> lapStarts = const []}) {
+    List<double?> cad = const [], List<DateTime> lapStarts = const []}) {
   final name = fileName.split('/').last;
   final warnings = <String>[];
   if (time.isEmpty) return ParsedFile(name, skipReason: 'No track points');
@@ -61,6 +61,7 @@ ParsedFile buildRunFile(String fileName, String externalId,
     warnings.add(positioned == 0 ? 'No GPS, so no route' : 'Only $positioned GPS points, so no route');
   }
   final hrs = [for (final v in hr) ?v];
+  final cads = [for (final v in cad) ?v];
   final laps = <int>[];
   for (final l in lapStarts) {
     final sec = l.difference(start).inSeconds;
@@ -73,6 +74,7 @@ ParsedFile buildRunFile(String fileName, String externalId,
     lon: hasRoute ? lon : null,
     altitude: alt.any((v) => v != null) ? alt : null,
     hr: hrs.isEmpty ? null : hr,
+    cadence: cads.isEmpty ? null : cad,
     laps: laps.isEmpty ? null : laps,
   );
   return ParsedFile(name,
@@ -88,6 +90,7 @@ ParsedFile buildRunFile(String fileName, String externalId,
         track: track,
         avgHr: hrs.isEmpty ? null : (hrs.reduce((a, b) => a + b) / hrs.length).round(),
         maxHr: hrs.isEmpty ? null : hrs.reduce((a, b) => a > b ? a : b),
+        avgCadence: cads.isEmpty ? null : (cads.reduce((a, b) => a + b) / cads.length * 10).round() / 10, // one decimal, like avg_cadence
         notes: notes,
       ));
 }

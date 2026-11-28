@@ -53,6 +53,13 @@ void main() {
     expect((await store.watchTrack(id).first)!.laps, [60, 120]);
   });
 
+  test('a file with cadence saves the Run\'s average cadence and the track\'s cadence column', () async {
+    await importStrava(store, [parseStravaTcx('2026-11-01T20_00_00+02_00_PT1M_ריצה.tcx', tcx([points(60, day: 1)], id: 'cad', cadence: 82))]);
+    final run = (await store.watchAll().first).single;
+    expect(run.avgCadence, 164);
+    expect((await store.watchTrack(run.id).first)!.cadence, everyElement(164));
+  });
+
   test('the preview of two overlapping files in one pick matches what Save does', () async {
     List<ParsedFile> pick() => [
           parseStravaTcx('2026-11-01T20_00_00+02_00_PT1M_ריצה.tcx', tcx([points(60, day: 1)], id: 'a')),
