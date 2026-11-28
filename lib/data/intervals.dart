@@ -286,20 +286,3 @@ IntervalPlan planFromSteps(List<StepMark> steps, {required String name}) {
     cooldown: time(of(StepKind.cooldown)),
   );
 }
-
-/// How the reps of one Interval run went: their average pace (all rep time over all rep distance) and the fastest one by pace.
-class RepSummary {
-  const RepSummary(this.reps, this.avgPaceSecPerKm, this.fastest);
-  final int reps;
-  final double avgPaceSecPerKm;
-  final StepMark fastest;
-}
-
-/// Null when [steps] has no rep with distance.
-RepSummary? summarizeReps(List<StepMark> steps) {
-  final reps = [for (final s in steps) if (s.kind == StepKind.rep && s.paceSecPerKm != null) s];
-  if (reps.isEmpty) return null;
-  final sec = reps.fold(0, (n, r) => n + r.sec), m = reps.fold(0.0, (n, r) => n + r.meters);
-  final fastest = reps.reduce((a, b) => b.paceSecPerKm! < a.paceSecPerKm! ? b : a);
-  return RepSummary(reps.length, sec / (m / 1000), fastest);
-}

@@ -115,6 +115,34 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('an Interval run\'s Steps section opens with the totals of each Step kind', (tester) async {
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    addTearDown(db.close);
+    final store = CardioStore(db);
+    StepMark m(StepKind k, int start, int end) => StepMark(k, start, end, end - start, (end - start) * 3.0);
+    final t = track();
+    final steps = [m(StepKind.warmup, 0, 100), m(StepKind.rep, 100, 220), m(StepKind.recovery, 220, 280), m(StepKind.rep, 280, 400), m(StepKind.recovery, 400, 460), m(StepKind.cooldown, 460, 699)];
+    final id = await tester.runAsync(() async => (await store.ingest(Recording(source: 'file', type: 'interval', start: DateTime(2026, 11, 10, 7), elapsedSec: 699, externalId: 'a', distanceKm: 2.1,
+        track: Track(time: t.time, distance: t.distance, lat: t.lat, lon: t.lon, hr: t.hr, steps: steps)))).id!);
+    await tester.pumpWidget(MaterialApp(home: RunPage(store: store, id: id!)));
+    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Steps'), findsOneWidget);
+    expect(find.text('Reps'), findsOneWidget);
+    expect(find.text('2 · 0.72 km · 4:00 · 5:33 /km'), findsOneWidget); // 240 s over 720 m
+    expect(find.text('Fastest: Rep 1 · 5:33 /km'), findsOneWidget);
+    expect(find.text('Recoveries'), findsOneWidget);
+    expect(find.text('2 · 0.36 km · 2:00 · 5:33 /km'), findsOneWidget);
+    expect(find.text('Warm-up'), findsNWidgets(2)); // its totals row, then its own row
+    expect(find.text('Cool-down'), findsNWidgets(2));
+    expect(find.text('Rep 2'), findsOneWidget); // the Steps themselves follow
+    await close(tester);
+  });
+
   testWidgets('Apply plan lays a saved plan over a plain Run from the warm-up end, with a preview before saving', (tester) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1;
@@ -137,7 +165,7 @@ void main() {
     }
 
     await settle();
-    expect(find.text('Reps'), findsNothing);
+    expect(find.text('Steps'), findsNothing); // a plain Run has no Steps section
     await tester.tap(find.text('Apply plan'));
     await settle();
     expect(find.text('Open'), findsNothing); // an open Step after the first: it cannot be laid over a track
@@ -154,7 +182,7 @@ void main() {
     }
     final run = await tester.runAsync(() => store.watch(id).first);
     expect((run!.type, run.intervalPlan != null), ('interval', true));
-    expect(find.text('Reps'), findsOneWidget); // back on the Run page, now with its Steps
+    expect(find.text('Steps'), findsOneWidget); // back on the Run page, now with its Steps
     expect(find.text('Apply plan'), findsOneWidget); // and it can be applied again
     await close(tester);
   });

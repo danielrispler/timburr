@@ -100,3 +100,75 @@ List<StepMark> applyPlan(Track track, IntervalPlan plan, int warmupEndSec) {
   if (at < end) add(StepKind.cooldown, at, end); // after the plan, as a free run's recorder does
   return out;
 }
+
+/// The totals of one Step kind on a Run: how many Steps, their time and distance, their average pace (all the time over all the distance of the
+/// Steps that have distance) and average HR (every reading inside them), and the fastest of them by pace.
+class KindTotals {
+  const KindTotals(this.kind, {required this.count, required this.sec, required this.meters, this.avgPaceSecPerKm, this.avgHr, this.fastest, this.fastestNumber});
+
+  final StepKind kind;
+  final int count, sec;
+  final double meters;
+
+  /// Null when none of the Steps has distance.
+  final double? avgPaceSecPerKm;
+
+  /// Null when none of the Steps has an HR reading.
+  final int? avgHr;
+
+  /// The fastest Step with distance, and its number among the Steps of its kind from 1 ("Rep 3"); null when none has distance.
+  final StepMark? fastest;
+  final int? fastestNumber;
+}
+
+/// What the Run page summary shows, built by [summarizeRun]. Later fields (rows, Rounds, bars, splits…) are added here beside [totals].
+class RunSummary {
+  const RunSummary({required this.totals});
+
+  /// One entry per Step kind the Run has, in the order Reps, Recovery, Warm-up, Cool-down; empty without Steps.
+  final List<KindTotals> totals;
+
+  KindTotals? totalsOf(StepKind kind) => totals.where((t) => t.kind == kind).firstOrNull;
+}
+
+/// The order the totals are shown in: the hard part first.
+const _totalsOrder = [StepKind.rep, StepKind.recovery, StepKind.warmup, StepKind.cooldown];
+
+/// The Run page summary of a Run with [track] (its points and its Steps as run).
+RunSummary summarizeRun(Track track) {
+  final steps = track.steps ?? const <StepMark>[];
+  final time = track.time, hr = track.hr;
+  KindTotals? totals(StepKind kind) {
+    final of = [for (final s in steps) if (s.kind == kind) s];
+    if (of.isEmpty) return null;
+    var paceSec = 0, hrSum = 0, hrN = 0;
+    var paceM = 0.0;
+    StepMark? fastest;
+    int? fastestNumber;
+    for (final (i, s) in of.indexed) {
+      final pace = s.paceSecPerKm;
+      if (pace == null) continue;
+      paceSec += s.sec;
+      paceM += s.meters;
+      if (fastest == null || pace < fastest.paceSecPerKm!) (fastest, fastestNumber) = (s, i + 1);
+    }
+    if (time != null && hr != null) {
+      for (var i = 0; i < time.length && i < hr.length; i++) {
+        final at = time[i], bpm = hr[i];
+        if (at == null || bpm == null || !of.any((s) => at >= s.startSec && at < s.endSec)) continue;
+        hrSum += bpm;
+        hrN++;
+      }
+    }
+    return KindTotals(kind,
+        count: of.length,
+        sec: of.fold(0, (n, s) => n + s.sec),
+        meters: of.fold(0.0, (n, s) => n + s.meters),
+        avgPaceSecPerKm: paceM > 0 ? paceSec / (paceM / 1000) : null,
+        avgHr: hrN == 0 ? null : (hrSum / hrN).round(),
+        fastest: fastest,
+        fastestNumber: fastestNumber);
+  }
+
+  return RunSummary(totals: [for (final k in _totalsOrder) ?totals(k)]);
+}

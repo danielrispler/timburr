@@ -6,6 +6,7 @@ import '../../data/db.dart';
 import '../../data/interval_store.dart';
 import '../../data/intervals.dart';
 import '../../data/run_analysis.dart' show stepAvgHr;
+import '../../data/run_summary.dart' show summarizeRun;
 import '../../data/track.dart';
 import '../cardio/run_page.dart';
 import '../core/series_chart.dart';
@@ -680,7 +681,7 @@ class PlanHistoryPage extends StatelessWidget {
         builder: (context, snap) {
           final entries = snap.data ?? const <HistoryEntry>[];
           if (snap.hasData && entries.isEmpty) return const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No Interval runs with this plan yet.')));
-          final charted = [for (final e in entries.reversed) if (e.summary != null) (e.run.startedAt.toLocal(), -e.summary!.avgPaceSecPerKm)]; // negated: faster is higher
+          final charted = [for (final e in entries.reversed) if (e.summary != null) (e.run.startedAt.toLocal(), -e.summary!.avgPaceSecPerKm!)]; // negated: faster is higher
           return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             if (charted.length >= 2) SeriesChart('Average rep pace /km', charted, leftReserved: 44, leftLabel: (v) => formatPace(-v)),
             TileGroup(title: 'Runs', children: [
@@ -689,7 +690,7 @@ class PlanHistoryPage extends StatelessWidget {
                   title: Text(loc.formatMediumDate(e.run.startedAt.toLocal())),
                   subtitle: Text(switch (e.summary) {
                     null => 'No reps recorded',
-                    final s => '${s.reps} reps · average ${formatPace(s.avgPaceSecPerKm)} /km · fastest ${formatPace(s.fastest.paceSecPerKm!)} /km',
+                    final s => '${s.count} reps · average ${formatPace(s.avgPaceSecPerKm!)} /km · fastest ${formatPace(s.fastest!.paceSecPerKm!)} /km',
                   }),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => openRun(context, store, e.run.id),
@@ -734,8 +735,21 @@ class StepsSection extends StatelessWidget {
     if (steps.isEmpty) return const SizedBox.shrink();
     final grey = Theme.of(context).disabledColor;
     final planId = run.intervalPlanId;
+    final summary = summarizeRun(track);
     var rep = 0;
-    return TileGroup(title: 'Reps', children: [
+    return TileGroup(title: 'Steps', children: [
+      for (final t in summary.totals)
+        () {
+          final style = t.kind == StepKind.rep ? const TextStyle(fontWeight: FontWeight.w600) : TextStyle(color: grey);
+          return ListTile(
+            dense: true,
+            leading: SizedBox(width: 80, child: Text(switch (t.kind) { StepKind.rep => 'Reps', StepKind.recovery => 'Recoveries', final k => stepLabel(k) }, style: style)),
+            title: Text('${t.count} · ${(t.meters / 1000).toStringAsFixed(2)} km · ${formatDuration(t.sec)}${t.avgPaceSecPerKm == null ? '' : ' · ${formatPace(t.avgPaceSecPerKm!)} /km'}', style: style),
+            subtitle: t.kind == StepKind.rep && t.fastest != null ? Text('Fastest: ${stepLabel(StepKind.rep, rep: t.fastestNumber)} · ${formatPace(t.fastest!.paceSecPerKm!)} /km') : null,
+            trailing: Text(t.avgHr == null ? '' : '${t.avgHr} bpm', style: style),
+          );
+        }(),
+      const Divider(height: 1),
       for (final s in steps)
         () {
           if (s.kind == StepKind.rep) rep++;
