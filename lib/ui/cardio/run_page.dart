@@ -11,10 +11,12 @@ import '../../data/db.dart';
 import '../../data/hr_zones.dart';
 import '../../data/load.dart';
 import '../../data/run_analysis.dart';
+import '../../data/run_summary.dart' show canApplyPlanTo;
 import '../../data/settings.dart';
 import '../../data/track.dart';
 import '../core/chart_axis.dart';
 import '../core/theme.dart';
+import '../running/apply_plan.dart';
 import '../running/interval_plans.dart' show StepsSection;
 import '../running/race_predictor.dart';
 import '../running/shoes_screen.dart' show ShoePicker;
@@ -158,6 +160,15 @@ class _RunBodyState extends State<_RunBody> {
           ),
       ]),
       if (t != null && c.type == 'interval') StepsSection(store: widget.store, run: c, track: t),
+      if (t != null && canApplyPlanTo(t, applied: c.editedFields.contains('interval_plan')))
+        TileGroup(children: [
+          ListTile(
+            leading: const Icon(Icons.playlist_add_check),
+            title: const Text('Apply plan'),
+            subtitle: const Text('Mark the Steps of a saved Interval plan on this Run'),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ApplyPlanPage(store: widget.store, runId: c.id, track: t))),
+          ),
+        ]),
       if (laps.isNotEmpty) TileGroup(title: 'Laps', children: [
         for (final l in laps)
           ListTile(
