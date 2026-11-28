@@ -58,24 +58,22 @@ PaceZones? paceZonesAt(Iterable<Effort> efforts, DateTime at) {
 /// The pace of a moment is the distance over this many seconds around it: one GPS second is too jumpy, a longer window blurs a 30 s rep.
 const paceZoneWindowSec = 10;
 
-/// Seconds in each of [zones]' six zones, Zone 1 first, over [track]'s moving time: each stretch between two points counts in the zone of the
-/// pace over the [paceZoneWindowSec] seconds around it. A stretch slower than [autoPauseSpeed] is a stop and counts in none. Null without
-/// time and distance.
+/// Seconds in each of [zones]' six zones, Zone 1 first, over [track]'s moving time: each [Stretch] that is not a stop ([stretchesOf], the
+/// auto-pause rule Moving time uses) counts in the zone of the pace over the [paceZoneWindowSec] seconds around it, so the zones add up to
+/// Moving time. Null without time and distance.
 List<double>? paceZoneSeconds(Track track, PaceZones zones) {
+  final stretches = stretchesOf(track);
+  if (stretches == null) return null;
   final t = withGpsDistance(track);
   final idx = timedIndices(t);
-  if (idx.length < 2) return null;
-  final time = t.time!, dist = t.distance!;
-  final start = time[idx.first]!, end = time[idx.last]!;
+  final start = t.time![idx.first]!, end = t.time![idx.last]!;
   final secs = List<double>.filled(paceZoneNames.length, 0);
-  for (var k = 1; k < idx.length; k++) {
-    final a = time[idx[k - 1]]!, b = time[idx[k]]!, dt = b - a;
-    if (dt <= 0 || (dist[idx[k]]! - dist[idx[k - 1]]!) / dt < autoPauseSpeed) continue;
-    final mid = (a + b) / 2;
+  for (final s in stretches) {
+    if (s.stopped) continue;
+    final mid = s.startSec + s.sec / 2;
     final from = max<num>(start, mid - paceZoneWindowSec / 2), to = min<num>(end, mid + paceZoneWindowSec / 2);
     final meters = distAtSec(t, idx, to) - distAtSec(t, idx, from);
-    if (meters <= 0) continue;
-    secs[zones.zoneOf((to - from) / (meters / 1000)) - 1] += dt;
+    secs[meters <= 0 ? 0 : zones.zoneOf((to - from) / (meters / 1000)) - 1] += s.sec; // no distance over the window: as slow as can be
   }
   return secs;
 }

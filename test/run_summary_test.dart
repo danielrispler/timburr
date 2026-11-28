@@ -532,6 +532,17 @@ void main() {
       expect(secs.reduce((a, b) => a + b), closeTo(1200, 2));
     });
 
+    test('the zones add up to Moving time: a slow moment too short to be a stop counts, as it does in Moving time', () {
+      // 60 s at 3 m/s, 3 s at 0.2 m/s (under the 5 s auto-pause rule), 60 s at 3 m/s, 20 s standing (a stop), 60 s at 3 m/s.
+      final d = <double>[0];
+      for (final v in [for (var k = 0; k < 60; k++) 3.0, 0.2, 0.2, 0.2, for (var k = 0; k < 60; k++) 3.0, for (var k = 0; k < 20; k++) 0.0, for (var k = 0; k < 60; k++) 3.0]) {
+        d.add(d.last + v);
+      }
+      final t = Track(time: [for (var k = 0; k < d.length; k++) k], distance: d);
+      expect(autoPauseMovingSec(t), 183);
+      expect(summarizeRun(t, paceZones: zones).paceZoneSec!.reduce((a, b) => a + b), 183);
+    });
+
     test('no zones, or no distance to pace by, and there is no time in zone', () {
       expect(summarizeRun(steady(600)).paceZoneSec, isNull);
       expect(summarizeRun(steady(600)).paceZones, isNull);

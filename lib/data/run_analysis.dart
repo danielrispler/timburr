@@ -126,25 +126,29 @@ double? elevationGain(Track t) => elevationOf(t)?.gain;
 const autoPauseSpeed = 0.5; // m/s
 const autoPauseSec = 5;
 
-/// Each stretch between two timed points of [track] as (seconds, m/s, stopped), in order. Stopped: part of a stretch slower than
-/// [autoPauseSpeed] that lasted [autoPauseSec] or more, the auto-pause rule. Null when the track has no time and distance to judge by.
-List<(int, double, bool)>? _stretches(Track track) {
+/// One stretch between two timed points of a track: when it starts and how many seconds it lasts, its speed in m/s, and whether it is part of a
+/// stop. Stopped: part of a stretch slower than [autoPauseSpeed] that lasted [autoPauseSec] or more, the auto-pause rule.
+typedef Stretch = ({int startSec, int sec, double speed, bool stopped});
+
+/// Each [Stretch] of [track], in order: the one pass Moving time, Walking time and time in pace zone are all judged by. Null when the track has
+/// no time and distance to judge by.
+List<Stretch>? stretchesOf(Track track) {
   final t = withGpsDistance(track);
   final idx = timedIndices(t);
   if (idx.length < 2) return null;
   final time = t.time!, dist = t.distance!;
-  final out = <(int, double, bool)>[];
+  final out = <Stretch>[];
   var slowFrom = 0, slow = 0;
   void endSlow() {
     if (slow >= autoPauseSec) {
       for (var k = slowFrom; k < out.length; k++) {
-        out[k] = (out[k].$1, out[k].$2, true);
+        out[k] = (startSec: out[k].startSec, sec: out[k].sec, speed: out[k].speed, stopped: true);
       }
     }
     slow = 0;
   }
   for (var k = 1; k < idx.length; k++) {
-    final dt = time[idx[k]]! - time[idx[k - 1]]!;
+    final a = time[idx[k - 1]]!, dt = time[idx[k]]! - a;
     if (dt <= 0) continue;
     final speed = (dist[idx[k]]! - dist[idx[k - 1]]!) / dt;
     if (speed < autoPauseSpeed) {
@@ -153,7 +157,7 @@ List<(int, double, bool)>? _stretches(Track track) {
     } else {
       endSlow();
     }
-    out.add((dt, speed, false));
+    out.add((startSec: a, sec: dt, speed: speed, stopped: false));
   }
   endSlow();
   return out;
@@ -161,19 +165,14 @@ List<(int, double, bool)>? _stretches(Track track) {
 
 /// Moving time in seconds: the track's duration minus every stretch slower than [autoPauseSpeed] that lasted [autoPauseSec] or more.
 /// Null when the track has no time and distance to judge by.
-int? autoPauseMovingSec(Track track) {
-  final stretches = _stretches(track);
-  if (stretches == null) return null;
-  final t = withGpsDistance(track), idx = timedIndices(t);
-  return t.time![idx.last]! - t.time![idx.first]! - stretches.fold(0, (n, s) => n + (s.$3 ? s.$1 : 0));
-}
+int? autoPauseMovingSec(Track track) => stretchesOf(track)?.fold<int>(0, (n, s) => n + (s.stopped ? 0 : s.sec));
 
 /// Below this speed a Run counts as walking: about 7 km/h, a GPS approximation (Garmin tells walking by its accelerometer).
 const walkingSpeed = 7 / 3.6; // m/s
 
 /// Walking time in seconds: Moving time spent slower than [walkingSpeed], each stretch between two points judged by its own speed. Stops the
 /// auto-pause rule removes from Moving time are not walking. Null when the track has no time and distance to judge by.
-int? walkingSec(Track track) => _stretches(track)?.fold<int>(0, (n, s) => n + (!s.$3 && s.$2 < walkingSpeed ? s.$1 : 0));
+int? walkingSec(Track track) => stretchesOf(track)?.fold<int>(0, (n, s) => n + (!s.stopped && s.speed < walkingSpeed ? s.sec : 0));
 
 enum RunMetric { pace, hr, elevation }
 
