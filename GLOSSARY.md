@@ -67,6 +67,8 @@ _Avoid_: personal best, record
 
 **HR zone**: one of five equal bands of Max HR, from 50% to 100%. Zone 1 is the easiest.
 
+**Pace zone**: one of six bands of pace, named like Strava's: Zone 1 · Recovery, Zone 2 · Endurance, Zone 3 · Tempo, Zone 4 · Threshold, Zone 5 · VO2 Max and Zone 6 · Anaerobic. They are fixed shares of a threshold pace, the predicted 10 km pace from the Best efforts of the 90 days before. A Run uses the zones in force when it started. Without a 10 km prediction there are no pace zones; Daniel never sets them.
+
 **Recording**: what Daniel captures live with the phone: GPS for a Run, plus the heart rate band when connected. It is saved as it goes, and finishing it makes a Run. The same word covers what any source (file, Health Connect, live) hands to the Run store.
 
 **Lap**: a stretch of a Run between two presses of the Lap button (the first starts at the start, the last ends with the Run). A lap shows time and distance. An Interval run has reps instead of laps.

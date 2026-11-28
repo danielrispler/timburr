@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timburr/data/intervals.dart';
+import 'package:timburr/data/pace_zones.dart';
 import 'package:timburr/data/run_summary.dart';
 import 'package:timburr/data/track.dart';
 
@@ -436,6 +437,37 @@ void main() {
       final t = Track(time: [0, 300, 540, 690], distance: [0, 1000, 2000, 2500]);
       final s = summarizeRun(t);
       expect([for (final x in s.splits) s.splitBar(x)], [closeTo(0.8, 1e-9), 1.0, closeTo(0.8, 1e-9)]);
+    });
+  });
+
+  group('time in pace zone', () {
+    // Threshold 5:00 /km: Zone 1 from 6:27 /km, Zone 3 from 5:18 to 5:42, Zone 6 faster than 4:30.
+    final zones = paceZonesAt([(cardioId: 'old', distanceM: 10000, seconds: 3000.0, startedAt: DateTime.utc(2026, 11, 1))], DateTime.utc(2026, 11, 27))!;
+
+    test('each second running counts in the zone of its pace; a stop counts in none', () {
+      // 600 s at 3 m/s (5:33 /km), 60 s stopped, 300 s at 4 m/s (4:10 /km), 300 s at 2 m/s (8:20 /km).
+      final time = <int>[], dist = <double>[];
+      var d = 0.0;
+      for (var t = 0; t <= 1260; t++) {
+        if (t > 0) d += t <= 600 ? 3 : t <= 660 ? 0 : t <= 960 ? 4 : 2;
+        time.add(t);
+        dist.add(d);
+      }
+      final s = summarizeRun(Track(time: time, distance: dist), paceZones: zones);
+      expect(s.paceZones, same(zones));
+      final secs = s.paceZoneSec!;
+      expect(secs.length, 6);
+      expect(secs[0], closeTo(300, 10));
+      expect(secs[2], closeTo(600, 10));
+      expect(secs[5], closeTo(300, 10));
+      expect(secs[1] + secs[3] + secs[4], lessThan(20)); // only the seconds around a change of pace
+      expect(secs.reduce((a, b) => a + b), closeTo(1200, 2));
+    });
+
+    test('no zones, or no distance to pace by, and there is no time in zone', () {
+      expect(summarizeRun(steady(600)).paceZoneSec, isNull);
+      expect(summarizeRun(steady(600)).paceZones, isNull);
+      expect(summarizeRun(Track(time: [0, 60, 120]), paceZones: zones).paceZoneSec, isNull);
     });
   });
 }
