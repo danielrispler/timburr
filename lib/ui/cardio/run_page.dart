@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
@@ -11,7 +12,7 @@ import '../../data/db.dart';
 import '../../data/hr_zones.dart';
 import '../../data/load.dart';
 import '../../data/run_analysis.dart';
-import '../../data/run_summary.dart' show canApplyPlanTo;
+import '../../data/run_summary.dart' show canApplyPlanTo, summarizeRun;
 import '../../data/settings.dart';
 import '../../data/track.dart';
 import '../core/chart_axis.dart';
@@ -147,7 +148,7 @@ class _RunBodyState extends State<_RunBody> {
             onSelectionChanged: (s) => setState(() => _metric = s.single),
           ),
         ),
-        _MetricChart(chartSeries(t!, metric), metric),
+        _MetricChart(chartSeries(t!, metric), metric, repSpansKm: metric == RunMetric.pace ? summarizeRun(t).repSpansKm : const []),
       ],
       ZoneBar(track: t, settings: widget.settings),
       if (splits.isNotEmpty) TileGroup(title: 'Splits', children: [
@@ -249,12 +250,13 @@ class RunMap extends StatelessWidget {
   }
 }
 
-/// Line over distance in km. Pace is drawn negated so faster is higher, and labelled back as m:ss.
+/// Line over distance in km. Pace is drawn negated so faster is higher, and labelled back as m:ss. [repSpansKm] are shaded behind the line.
 class _MetricChart extends StatelessWidget {
-  const _MetricChart(this.points, this.metric);
+  const _MetricChart(this.points, this.metric, {this.repSpansKm = const []});
 
   final List<(double, double)> points;
   final RunMetric metric;
+  final List<(double, double)> repSpansKm;
 
   @override
   Widget build(BuildContext context) {
@@ -269,6 +271,12 @@ class _MetricChart extends StatelessWidget {
         child: LineChart(LineChartData(
           gridData: const FlGridData(drawVerticalLine: false),
           borderData: FlBorderData(show: false),
+          rangeAnnotations: RangeAnnotations(verticalRangeAnnotations: [
+            // Kept inside the line's km range (the pace line starts 100 m in), so the shading never spills past the line's ends.
+            for (final (a, b) in repSpansKm)
+              if (min(b, points.last.$1) > max(a, points.first.$1))
+                VerticalRangeAnnotation(x1: max(a, points.first.$1), x2: min(b, points.last.$1), color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15)),
+          ]),
           lineTouchData: LineTouchData(touchTooltipData: LineTouchTooltipData(getTooltipItems: (spots) => [for (final s in spots) LineTooltipItem('${label(s.y)} at ${s.x.toStringAsFixed(2)} km', const TextStyle(color: Colors.white))])),
           titlesData: FlTitlesData(
             topTitles: const AxisTitles(),
