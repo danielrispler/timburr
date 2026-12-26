@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:geolocator/geolocator.dart';
 
 import 'cardio.dart';
+import 'error_log.dart';
 import 'live_recorder.dart';
 
 /// Android adapter for [PositionSource]: the geolocator plugin (Fused Location). No logic here; checked on the phone.
@@ -128,15 +131,53 @@ class _ButtonRelay extends TaskHandler {
   void onNotificationButtonPressed(String id) => FlutterForegroundTask.sendDataToMain(id);
 }
 
-/// Android adapter for [SpeechService]: the system text to speech, spoken over music (ducking is up to the system), and a short tone from
-/// MainActivity's `timburr/tone` channel (Android's ToneGenerator) for the interval countdown.
+/// Android adapter for [SpeechService]: the system text to speech, and a short tone from MainActivity's `timburr/tone` channel (Android's
+/// ToneGenerator) for the interval countdown. Music (Spotify) is silent while either sounds and plays on after it.
+/// flutter_tts can only ask for the music to be turned down, so MainActivity asks for the silence.
 class TtsSpeech implements SpeechService {
+  TtsSpeech() {
+    _tts.setSilence(_gap.inMilliseconds); // not awaited: the plugin never answers this call
+    // Muted from the start of the speech, not from [speak]: a phone whose voice never starts must not lose its music.
+    _tts.setStartHandler(() {
+      _speaking = true;
+      _music('mute');
+    });
+    _tts.setCompletionHandler(_spoken);
+    _tts.setCancelHandler(_spoken);
+    _tts.setErrorHandler((_) => _spoken());
+  }
+
+  /// The music stops in this gap, before the first word or the beep.
+  static const _gap = Duration(milliseconds: 300);
+
+  /// The silence after a beep: long enough to reach the next beep, or the voice that follows the last one, so the music stays off for the
+  /// whole countdown. It ends by itself when neither comes (a pause, Finish).
+  static const _beepHold = Duration(seconds: 2);
+
   final _tts = FlutterTts();
   static const _tone = MethodChannel('timburr/tone');
+  bool _speaking = false;
+  Timer? _hold; // runs for [_beepHold] after a beep
 
   @override
   Future<void> speak(String text) => _tts.speak(text);
 
   @override
-  Future<void> beep() => _tone.invokeMethod<void>('beep');
+  Future<void> beep() async {
+    _music('mute');
+    _hold?.cancel();
+    _hold = Timer(_beepHold, () {
+      _hold = null;
+      if (!_speaking) _music('unmute');
+    });
+    await Future<void>.delayed(_gap);
+    await _tone.invokeMethod<void>('beep');
+  }
+
+  void _spoken() {
+    _speaking = false;
+    if (_hold == null) _music('unmute');
+  }
+
+  void _music(String method) => _tone.invokeMethod<void>(method).catchError((Object e, StackTrace st) => reportError('voice_mute', e, st));
 }
