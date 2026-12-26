@@ -50,12 +50,29 @@ void main() {
       expect(said(r), [
         'Rep 1 of 2, 300 meters.',
         'Rep 1 done. 1 minute 40 seconds. Pace 5 33 per kilometer. Recover, 30 seconds.',
-        'beep', 'beep', 'beep',
+        '10 seconds left.', 'beep', 'beep', 'beep',
         'Rep 2 of 2, 300 meters.',
         'Rep 2 done. 1 minute 40 seconds. Pace 5 33 per kilometer. Recover, 30 seconds.',
-        'beep', 'beep', 'beep',
+        '10 seconds left.', 'beep', 'beep', 'beep',
         'Plan done. Cool-down.',
       ]);
+    });
+
+    test('the voice warns 30 s and 10 s before a time step ends, once each even across a pause', () {
+      final plan = IntervalPlan.basic(name: 't', reps: 1, rep: StepTarget.time(60), recovery: StepTarget.time(15));
+      final r = Recorder.start('interval', t0, 's1', plan: plan);
+      feed(r, 0, 29);
+      expect(said(r), ['Rep 1 of 1, 1 minute.']);
+      feed(r, 30, 35, startM: 90);
+      expect(said(r).skip(1), ['30 seconds left.']);
+      r.pause(at(35));
+      r.resume(at(100)); // 25 s left, so the rep ends at 125
+      feed(r, 100, 114, startM: 105);
+      expect(said(r).skip(1), ['30 seconds left.']);
+      feed(r, 115, 124, startM: 150);
+      expect(said(r).skip(1), ['30 seconds left.', '10 seconds left.', 'beep', 'beep', 'beep']);
+      feed(r, 125, 139, startM: 180); // the 15 s recovery: too short for either warning
+      expect(said(r).skip(7), ['beep', 'beep', 'beep']);
     });
 
     test('an Interval run speaks no km cues', () {

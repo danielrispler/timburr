@@ -73,6 +73,9 @@ String _spokenTarget(StepTarget t) {
   return '${km == km.roundToDouble() ? km.toInt() : km} kilometer${km == 1 ? '' : 's'}';
 }
 
+/// The voice warns when a time step has this many seconds left.
+const stepWarningsSec = [30, 10];
+
 /// Something an Interval run says: words, or (with no [text]) a beep of the countdown that ends a time step.
 class VoiceCue {
   const VoiceCue(String this.text);
@@ -203,6 +206,7 @@ class Recorder {
   DateTime _stepAt = DateTime.utc(0);
   double _stepDist = 0, _stepPausedBase = 0;
   int _beeps = 0;
+  List<int> _warnings = const []; // of [stepWarningsSec], those the step has still to give
   bool _planDone = false;
 
   bool get paused => _pausedAt != null;
@@ -359,6 +363,8 @@ class Recorder {
     _stepDist = _distAtStepStart ?? _dist;
     _stepPausedBase = _pausedSec;
     _beeps = 0;
+    // A step hardly longer than a warning skips it: its own announcement is still being spoken and has just said its length.
+    _warnings = [for (final w in stepWarningsSec) if ((target?.seconds ?? 0) >= w + 10) w];
     final pace = planned?.step.pace;
     final size = '${target == null ? '' : ', ${_spokenTarget(target)}'}${pace == null ? '' : ', at ${_paceWords(pace)}'}';
     final name = switch (kind) {
@@ -412,7 +418,7 @@ class Recorder {
   void _advance(DateTime at) => _advanceOver(at, _dist, at, _dist);
 
   /// Ends every step whose target is reached while the runner goes from [fromDist] at [from] to [toDist] at [to], at the moment it is reached,
-  /// then counts down the last seconds of a time step.
+  /// then warns of the end of a time step and counts down its last seconds.
   void _advanceOver(DateTime from, double fromDist, DateTime to, double toDist) {
     if (!isInterval || paused) return;
     final span = _secFrom(from, to);
@@ -432,6 +438,11 @@ class Recorder {
     }
     if (_stepTarget?.isTime ?? false) {
       final left = _secFrom(to, _stepEnd());
+      final due = _warnings.where((w) => left <= w).toList();
+      if (due.isNotEmpty) {
+        _warnings = _warnings.sublist(due.length);
+        _voice.add(VoiceCue('${due.last} seconds left.'));
+      }
       while (_beeps < 3 && left <= 3 - _beeps) {
         _beeps++;
         _voice.add(const VoiceCue.beep());
