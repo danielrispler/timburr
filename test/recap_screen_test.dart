@@ -150,6 +150,20 @@ void main() {
     expect(find.text('4.5×'), findsOneWidget); // 45 km against 10
   });
 
+  testWidgets('nothing of the story lies under the navigation bar', (tester) async {
+    await open(tester, _recap(), still: true);
+    // Daniel's phone: 360 x 780 with a 48 tall three-button bar.
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.padding = const FakeViewPadding(top: 34, bottom: 48);
+    await tester.pump();
+    for (final last in ['Your own legs drew this.', 'We don’t talk about', 'The couch didn’t', 'The owls', 'A little confused', 'Nobody saw it', 'getting heavier']) {
+      expect(tester.getRect(find.textContaining(last)).bottom, lessThanOrEqualTo(780 - 48), reason: last);
+      await tester.tapAt(const Offset(300, 400));
+      await tester.pump();
+    }
+    expect(tester.getRect(find.text('Watch again')).bottom, lessThanOrEqualTo(780 - 48));
+  });
+
   testWidgets('Share makes a 1080 x 1920 picture of the slide', (tester) async {
     await open(tester, _recap());
     await tester.pump(const Duration(seconds: 1));

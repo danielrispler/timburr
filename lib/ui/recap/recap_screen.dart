@@ -96,78 +96,82 @@ class _RecapScreenState extends State<RecapScreen> with SingleTickerProviderStat
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.black,
         body: MediaQuery.withNoTextScaling(
-          child: LayoutBuilder(builder: (context, box) {
-            final height = (recapWidth * box.maxHeight / box.maxWidth).clamp(recapHeight, 900.0);
-            Widget fit(Widget child, {double? h, Key? key}) => FittedBox(child: RepaintBoundary(key: key, child: SizedBox(width: recapWidth, height: h ?? height, child: child)));
-            return Stack(fit: StackFit.expand, children: [
-              // The shared picture is drawn behind the story, which covers it.
-              if (_sharing)
-                fit(
-                    key: _picture,
-                    h: recapHeight,
-                    Stack(fit: StackFit.expand, children: [
-                      _slides[_i].build(_slides[_i].seconds),
-                      Positioned(left: 28, top: 36, child: Text('Timburr · ${widget.recap.year}', style: const TextStyle(fontFamily: 'GoogleSans', fontSize: 14, color: Colors.white70))),
-                    ])),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapDown: (_) {
-                  _held
-                    ..reset()
-                    ..start();
-                  _clock.stop();
-                },
-                onTapCancel: _resume,
-                onTapUp: (d) => _held.elapsedMilliseconds > 250 ? _resume() : _go(d.localPosition.dx < box.maxWidth / 3 ? _i - 1 : _i + 1),
-                child: AnimatedBuilder(
-                  animation: _clock,
-                  builder: (context, _) {
-                    final open = ramp(_seconds, 0, 0.55, Curves.easeInOutCubic);
-                    return Stack(fit: StackFit.expand, children: [
-                      const ColoredBox(color: Colors.black),
-                      if (_under case final u? when open < 1) fit(_slides[u].build(_slides[u].seconds)),
-                      ClipPath(clipper: _under == null ? null : _Iris(open), child: fit(_slides[_i].build(_seconds))),
-                    ]);
+          // Ends above the navigation bar, which would cover the last line.
+          child: SafeArea(
+            top: false,
+            child: LayoutBuilder(builder: (context, box) {
+              final height = (recapWidth * box.maxHeight / box.maxWidth).clamp(recapHeight, 900.0);
+              Widget fit(Widget child, {double? h, Key? key}) => FittedBox(child: RepaintBoundary(key: key, child: SizedBox(width: recapWidth, height: h ?? height, child: child)));
+              return Stack(fit: StackFit.expand, children: [
+                // The shared picture is drawn behind the story, which covers it.
+                if (_sharing)
+                  fit(
+                      key: _picture,
+                      h: recapHeight,
+                      Stack(fit: StackFit.expand, children: [
+                        _slides[_i].build(_slides[_i].seconds),
+                        Positioned(left: 28, top: 36, child: Text('Timburr · ${widget.recap.year}', style: const TextStyle(fontFamily: 'GoogleSans', fontSize: 14, color: Colors.white70))),
+                      ])),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (_) {
+                    _held
+                      ..reset()
+                      ..start();
+                    _clock.stop();
                   },
+                  onTapCancel: _resume,
+                  onTapUp: (d) => _held.elapsedMilliseconds > 250 ? _resume() : _go(d.localPosition.dx < box.maxWidth / 3 ? _i - 1 : _i + 1),
+                  child: AnimatedBuilder(
+                    animation: _clock,
+                    builder: (context, _) {
+                      final open = ramp(_seconds, 0, 0.55, Curves.easeInOutCubic);
+                      return Stack(fit: StackFit.expand, children: [
+                        const ColoredBox(color: Colors.black),
+                        if (_under case final u? when open < 1) fit(_slides[u].build(_slides[u].seconds)),
+                        ClipPath(clipper: _under == null ? null : _Iris(open), child: fit(_slides[_i].build(_seconds))),
+                      ]);
+                    },
+                  ),
                 ),
-              ),
-              SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
-                  child: Column(children: [
-                    AnimatedBuilder(
-                      animation: _clock,
-                      builder: (context, _) => Row(children: [
-                        for (var i = 0; i < _slides.length; i++)
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.only(right: 4),
-                              child: LinearProgressIndicator(
-                                  value: i < _i ? 1 : (i > _i ? 0 : _clock.value), minHeight: 3, borderRadius: BorderRadius.circular(2), color: Colors.white, backgroundColor: Colors.white30),
+                SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
+                    child: Column(children: [
+                      AnimatedBuilder(
+                        animation: _clock,
+                        builder: (context, _) => Row(children: [
+                          for (var i = 0; i < _slides.length; i++)
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: LinearProgressIndicator(
+                                    value: i < _i ? 1 : (i > _i ? 0 : _clock.value), minHeight: 3, borderRadius: BorderRadius.circular(2), color: Colors.white, backgroundColor: Colors.white30),
+                              ),
                             ),
-                          ),
-                      ]),
-                    ),
-                    Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                      IconButton(icon: const Icon(Icons.share), color: Colors.white, tooltip: 'Share this slide', onPressed: _sharing ? null : _share),
-                      IconButton(icon: const Icon(Icons.close), color: Colors.white, tooltip: 'Close', onPressed: () => Navigator.of(context).pop()),
-                    ]),
-                    const Spacer(),
-                    if (_last)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12, right: 8),
-                        child: TextButton.icon(
-                          style: TextButton.styleFrom(foregroundColor: Colors.white),
-                          icon: const Icon(Icons.replay),
-                          label: const Text('Watch again'),
-                          onPressed: () => _go(0),
-                        ),
+                        ]),
                       ),
-                  ]),
+                      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                        IconButton(icon: const Icon(Icons.share), color: Colors.white, tooltip: 'Share this slide', onPressed: _sharing ? null : _share),
+                        IconButton(icon: const Icon(Icons.close), color: Colors.white, tooltip: 'Close', onPressed: () => Navigator.of(context).pop()),
+                      ]),
+                      const Spacer(),
+                      if (_last)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12, right: 8),
+                          child: TextButton.icon(
+                            style: TextButton.styleFrom(foregroundColor: Colors.white),
+                            icon: const Icon(Icons.replay),
+                            label: const Text('Watch again'),
+                            onPressed: () => _go(0),
+                          ),
+                        ),
+                    ]),
+                  ),
                 ),
-              ),
-            ]);
-          }),
+              ]);
+            }),
+          ),
         ),
       );
 }
