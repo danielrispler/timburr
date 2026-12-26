@@ -15,7 +15,7 @@ import '../../data/interval_store.dart' show offersApplyPlan, planOf;
 import '../../data/load.dart';
 import '../../data/pace_zones.dart';
 import '../../data/run_analysis.dart';
-import '../../data/run_summary.dart' show summarizeRun;
+import '../../data/run_summary.dart' show RunSummary, summarizeRun;
 import '../../data/settings.dart';
 import '../../data/track.dart';
 import '../core/chart_axis.dart';
@@ -30,11 +30,15 @@ import 'cardio_form.dart';
 import 'pace_zones.dart';
 import 'replay_screen.dart';
 import 'run_efforts.dart';
+import 'share_run.dart';
 import 'steps_chart.dart';
 
 /// Opens the Run page for [id] on the nearest navigator, so a tab keeps its bottom bar and its own stack. The one way to open a Run: History and the Runs view both call it.
 void openRun(BuildContext context, CardioStore store, String id) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => RunPage(store: store, id: id)));
+
+/// The Run's title, or its time-of-day one when it has none.
+String titleOf(CardioData c) => c.title ?? runTitle(c.startedAt.toLocal(), interval: c.type == 'interval');
 
 /// One Run: map, numbers, km splits and a chart. Without a route the same page shows no map.
 class RunPage extends StatelessWidget {
@@ -71,8 +75,9 @@ class RunPage extends StatelessWidget {
           }
           return Scaffold(
             appBar: AppBar(
-              title: Text(c.title ?? runTitle(c.startedAt.toLocal(), interval: c.type == 'interval')),
+              title: Text(titleOf(c)),
               actions: [
+                IconButton(icon: const Icon(Icons.share), tooltip: 'Share', onPressed: () => shareRun(context, store, c)),
                 IconButton(
                     icon: const Icon(Icons.edit),
                     tooltip: 'Edit',
@@ -125,12 +130,9 @@ class _RunBodyState extends State<_RunBody> {
   Widget _build(BuildContext context, int maxHr, PaceZones? paceZones) {
     final c = widget.run, t = widget.track;
     final loc = MaterialLocalizations.of(context);
-    final pace = paceSecPerKm(c.distanceKm, c.durationSec);
     final summary = t == null ? null : summarizeRun(t, maxHr: maxHr, plan: planOf(c), paceZones: paceZones);
-    final gap = pace == null ? null : summary?.gradeAdjustedPaceSecPerKm(pace);
-    final splits = summary?.splits ?? const <KmSplit>[], elevation = summary?.elevation;
+    final splits = summary?.splits ?? const <KmSplit>[];
     final splitZones = [for (final s in splits) summary!.splitZone(s)];
-    String meters(double? m) => m == null ? '-' : '${m.round()} m';
     final laps = summary?.laps ?? const <Lap>[];
     final chart = summary == null || summary.bars.isEmpty ? null : StepsChart(summary.bars, selected: _selected);
     final metrics = [if (summary != null) for (final m in RunMetric.values) if (summary.series[m]!.length >= 2) m];
@@ -158,20 +160,7 @@ class _RunBodyState extends State<_RunBody> {
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
         child: Wrap(spacing: 8, runSpacing: 8, children: [
-          _Stat('Distance', c.distanceKm == null ? '-' : '${c.distanceKm!.toStringAsFixed(2)} km'),
-          _Stat('Moving time', formatDuration(c.durationSec)),
-          _Stat('Walking time', summary?.walkingSec == null ? '-' : formatDuration(summary!.walkingSec!)),
-          _Stat('Elapsed time', c.elapsedSec == null ? '-' : formatDuration(c.elapsedSec!)),
-          _Stat('Pace', pace == null ? '-' : '${formatPace(pace)} /km'),
-          if (gap != null) _Stat('GAP', '${formatPace(gap)} /km'), // grade-adjusted pace; hidden without altitude, or with one that never changes
-          _Stat('Avg HR', c.avgHr?.toString() ?? '-'),
-          _Stat('Max HR', c.maxHr?.toString() ?? '-'),
-          _Stat('Avg cadence', c.avgCadence == null ? '-' : '${c.avgCadence!.round()} spm'),
-          if (runLoad(c, t, maxHr) case final load) _Stat('Relative Effort', load.estimated ? '-' : load.effort.round().toString()), // no HR, no score
-          _Stat('Elevation gain', meters(c.elevationGainM)),
-          _Stat('Descent', meters(elevation?.descent)),
-          _Stat('Min elevation', meters(elevation?.min)),
-          _Stat('Max elevation', meters(elevation?.max)),
+          for (final (label, value) in runStats(c, t, summary, maxHr)) _Stat(label, value),
         ]),
       ),
       if (c.notes?.isNotEmpty == true) Padding(padding: const EdgeInsets.fromLTRB(20, 4, 20, 8), child: Text(c.notes!)),
@@ -200,11 +189,11 @@ class _RunBodyState extends State<_RunBody> {
             leading: SizedBox(width: 56, child: Text(s.distanceM < 1000 ? '${(s.distanceM / 1000).toStringAsFixed(2)} km' : 'km ${s.index}')),
             title: Row(children: [
               SizedBox(width: 76, child: Text('${formatPace(s.paceSecPerKm)} /km')),
-              Expanded(child: _SplitBar(summary!.splitBar(s), zone: splitZones[i])),
+              Expanded(child: SplitBar(summary!.splitBar(s), zone: splitZones[i])),
             ]),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               if (splitZones[i] case final zone?) SizedBox(key: const Key('split-zone'), width: 32, child: Text('Z$zone', textAlign: TextAlign.end)),
-              if (summary.splitElevation) SizedBox(width: 56, child: Text(_signedMeters(s.elevationM), textAlign: TextAlign.end)),
+              if (summary.splitElevation) SizedBox(width: 56, child: Text(signedMeters(s.elevationM), textAlign: TextAlign.end)),
               SizedBox(width: 64, child: Text(s.avgHr == null ? '' : '${s.avgHr} bpm', textAlign: TextAlign.end)),
             ]),
           ),
@@ -238,12 +227,35 @@ class _RunBodyState extends State<_RunBody> {
   }
 }
 
+/// The numbers of Run [c] as (label, value), "-" for one it does not have. The Run page and the share picture both show them.
+List<(String, String)> runStats(CardioData c, Track? t, RunSummary? summary, int maxHr) {
+  final pace = paceSecPerKm(c.distanceKm, c.durationSec), elevation = summary?.elevation;
+  final gap = pace == null ? null : summary?.gradeAdjustedPaceSecPerKm(pace);
+  String meters(double? m) => m == null ? '-' : '${m.round()} m';
+  return [
+    ('Distance', c.distanceKm == null ? '-' : '${c.distanceKm!.toStringAsFixed(2)} km'),
+    ('Moving time', formatDuration(c.durationSec)),
+    ('Walking time', summary?.walkingSec == null ? '-' : formatDuration(summary!.walkingSec!)),
+    ('Elapsed time', c.elapsedSec == null ? '-' : formatDuration(c.elapsedSec!)),
+    ('Pace', pace == null ? '-' : '${formatPace(pace)} /km'),
+    if (gap != null) ('GAP', '${formatPace(gap)} /km'), // grade-adjusted pace; hidden without altitude, or with one that never changes
+    ('Avg HR', c.avgHr?.toString() ?? '-'),
+    ('Max HR', c.maxHr?.toString() ?? '-'),
+    ('Avg cadence', c.avgCadence == null ? '-' : '${c.avgCadence!.round()} spm'),
+    if (runLoad(c, t, maxHr) case final load) ('Relative Effort', load.estimated ? '-' : load.effort.round().toString()), // no HR, no score
+    ('Elevation gain', meters(c.elevationGainM)),
+    ('Descent', meters(elevation?.descent)),
+    ('Min elevation', meters(elevation?.min)),
+    ('Max elevation', meters(elevation?.max)),
+  ];
+}
+
 /// A split's elevation change as "+12 m", "-3 m" or "0 m"; empty without altitude.
-String _signedMeters(double? m) => m == null ? '' : '${m.round() > 0 ? '+' : ''}${m.round()} m';
+String signedMeters(double? m) => m == null ? '' : '${m.round() > 0 ? '+' : ''}${m.round()} m';
 
 /// A split's pace bar: [share] of the row's width, longer is faster, in the colour of its pace [zone] when it has one.
-class _SplitBar extends StatelessWidget {
-  const _SplitBar(this.share, {this.zone});
+class SplitBar extends StatelessWidget {
+  const SplitBar(this.share, {super.key, this.zone});
 
   final double share;
   final int? zone;

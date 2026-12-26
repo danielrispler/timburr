@@ -1,9 +1,7 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../data/backup.dart';
@@ -12,6 +10,7 @@ import '../../data/importer.dart';
 import '../../data/stats.dart';
 import '../../data/sync.dart';
 import '../../data/error_log.dart';
+import '../core/share_file.dart';
 import '../core/theme.dart';
 
 /// More > Backup / Restore. Exports open the share sheet; restore asks replace or merge, then confirms.
@@ -42,15 +41,10 @@ class _BackupScreenState extends State<BackupScreen> {
     }
   }
 
-  /// Writes [json] to a temp file named [name] and opens the share sheet with it.
-  Future<ShareResult> _share(String name, String json) async {
-    final file = File('${(await getTemporaryDirectory()).path}/$name');
-    await file.writeAsString(json);
-    return SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: 'application/json')]));
-  }
+  Future<ShareResult> _share(String name, String json) => shareFile(name, utf8.encode(json), 'application/json');
 
   Future<void> _export() => _run(() async {
-        final result = await _share('timburr-backup-${_day(DateTime.now())}.json', await Backup(widget.catalog.db).export());
+        final result = await _share('timburr-backup-${fileDay(DateTime.now())}.json', await Backup(widget.catalog.db).export());
         // Some Android versions report unavailable even when the share went through.
         if (result.status != ShareResultStatus.dismissed) await BackupReminder.markExported();
       });
@@ -62,7 +56,7 @@ class _BackupScreenState extends State<BackupScreen> {
     final choice = await showDialog<(DateTimeRange?,)>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Export which workouts?'),
+        title: const Text('Export which days?'),
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.pop(context, (DateTimeRange(start: today, end: today),)),
@@ -81,7 +75,7 @@ class _BackupScreenState extends State<BackupScreen> {
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.pop(context, (null,)),
-            child: const ListTile(title: Text('All workouts')),
+            child: const ListTile(title: Text('All workouts and runs')),
           ),
         ],
       ),
@@ -89,15 +83,13 @@ class _BackupScreenState extends State<BackupScreen> {
     if (choice == null || !mounted) return;
     final (days,) = choice;
     final (start, end) = (days?.start, days?.end); // both ends included
-    final label = days == null ? 'all' : start == end ? _day(start!) : '${_day(start!)}-to-${_day(end!)}';
+    final label = days == null ? 'all' : start == end ? fileDay(start!) : '${fileDay(start!)}-to-${fileDay(end!)}';
     await _run(() async {
       final json = await Importer(widget.catalog.db, widget.catalog)
           .export(from: start, to: end == null ? null : DateTime(end.year, end.month, end.day + 1));
       await _share('timburr-workouts-$label.json', json);
     });
   }
-
-  static String _day(DateTime d) => d.toIso8601String().substring(0, 10);
 
   Future<void> _restore() async {
     final picked = await FilePicker.pickFile();
@@ -158,8 +150,8 @@ class _BackupScreenState extends State<BackupScreen> {
                 ),
                 ListTile(
                   leading: const IconTile(Icons.ios_share),
-                  title: const Text('Export workouts'),
-                  subtitle: const Text('Today, this week, picked dates or all, in the import format'),
+                  title: const Text('Export workouts and runs'),
+                  subtitle: const Text('Today, this week, picked dates or all, as JSON'),
                   enabled: !_busy,
                   onTap: _exportWorkouts,
                 ),

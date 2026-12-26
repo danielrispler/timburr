@@ -10,6 +10,7 @@ import 'goals.dart';
 import 'interval_store.dart';
 import 'intervals.dart' show StepMark;
 import 'recording.dart';
+import 'run_export.dart';
 import 'settings.dart';
 import 'shoes.dart';
 import 'track.dart';
@@ -355,6 +356,9 @@ class CardioStore {
     });
     unawaited(onSaved?.call()); // sync in the background; the local write is done
   }
+
+  /// Run [id] alone as a document in the import format, for the Run page's Share.
+  Future<String> exportJson(String id) async => jsonEncode({'version': 1, 'cardio': await runEntries(_db, [await watch(id).first])});
 
   Stream<CardioData> watch(String id) => (_db.select(_db.cardio)..where((c) => c.id.equals(id))).watchSingle();
 
