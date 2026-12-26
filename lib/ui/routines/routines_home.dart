@@ -5,6 +5,7 @@ import '../../data/records.dart';
 import '../../data/stats.dart';
 import '../backup/backup_screen.dart';
 import '../core/theme.dart';
+import '../recap/recap_card.dart';
 import '../stats/stats_screen.dart';
 import '../workouts/workout_screen.dart';
 import '../running/record_screen.dart';
@@ -22,6 +23,7 @@ class HomeScreen extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 700),
           child: ListView(padding: const EdgeInsets.only(bottom: 16), children: [
+            RecapCard(stores: stores),
             // No engine here: restored rows go up with the next periodic sync.
             BackupReminderCard(
               onOpen: () => Navigator.of(context)

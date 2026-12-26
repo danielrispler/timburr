@@ -8,7 +8,6 @@ import 'package:flutter/rendering.dart';
 
 import '../../data/cardio.dart';
 import '../../data/db.dart';
-import '../../data/error_log.dart';
 import '../../data/hr_zones.dart';
 import '../../data/interval_store.dart' show planOf;
 import '../../data/intervals.dart' show StepKind;
@@ -26,17 +25,6 @@ import 'run_page.dart';
 
 String _fileName(CardioData c, String ext) => 'timburr-run-${fileDay(c.startedAt.toLocal())}.$ext';
 
-/// Runs [job], and says so when it fails.
-Future<void> _try(BuildContext context, Future<void> Function() job) async {
-  final messenger = ScaffoldMessenger.of(context);
-  try {
-    await job();
-  } catch (e, st) {
-    reportError('share_run', e, st);
-    messenger.showSnackBar(SnackBar(content: Text('Could not share: $e')));
-  }
-}
-
 /// The Run page's Share: a picture or a JSON file, each through the share sheet, where WhatsApp and the person are picked.
 void shareRun(BuildContext context, CardioStore store, CardioData c) => showActions(context, 'Share this Run', [
       (
@@ -49,7 +37,7 @@ void shareRun(BuildContext context, CardioStore store, CardioData c) => showActi
         icon: Icons.data_object,
         label: 'JSON file',
         danger: false,
-        onTap: () => _try(context, () async => shareFile(_fileName(c, 'json'), utf8.encode(await store.exportJson(c.id)), 'application/json')),
+        onTap: () => tryShare(context, 'share_run', () async => shareFile(_fileName(c, 'json'), utf8.encode(await store.exportJson(c.id)), 'application/json')),
       ),
     ]);
 
@@ -81,7 +69,7 @@ class _ShareRunPageState extends State<ShareRunPage> {
   /// 1080 pixels wide, unless that makes a long Run's picture taller than a phone's GPU can draw.
   Future<void> _share() async {
     setState(() => _busy = true);
-    await _try(context, () async {
+    await tryShare(context, 'share_run', () async {
       final card = _card.currentContext!.findRenderObject()! as RenderRepaintBoundary;
       final image = await card.toImage(pixelRatio: min(1080 / card.size.width, 8000 / card.size.height));
       final png = await image.toByteData(format: ui.ImageByteFormat.png);

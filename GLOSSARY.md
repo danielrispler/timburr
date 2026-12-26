@@ -91,3 +91,10 @@ _Avoid_: personal best, record
 **Shoe**: a pair of running shoes. Each Run belongs to at most one, and new Runs get the default pair. A pair's distance is the sum of its Runs. Retiring a pair keeps its Runs.
 
 **Goal**: a weekly or yearly distance target for Runs. Either can be left unset.
+
+**Year recap**: the story of one calendar year of Runs and Workouts, shown in December and January. The app calls it "Your 2026".
+_Avoid_: wrapped
+
+**Runner type**: when most of a year's Runs start: early bird (04:00 to 10:00), daylight (10:00 to 18:00) or night (18:00 to 04:00).
+
+**Load stage**: what a year's lifted volume earns in the Year recap: a log, a steel beam from 100,000 kg, concrete pillars from 1,000,000 kg. It starts over each year.
