@@ -84,32 +84,55 @@ class ZoneBar extends StatelessWidget {
           final max = effectiveMaxHr(snap.data?.maxHr, snap.data?.birthYear, DateTime.now());
           final pct = zonePercents(zoneSeconds(t, max));
           if (pct == null) return const SizedBox();
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Heart rate zones', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: Row(children: [
-                  for (var z = 0; z < 5; z++)
-                    if (pct[z] > 0) Expanded(flex: pct[z], child: Container(height: 14, color: zoneColors[z])),
-                ]),
-              ),
-              const SizedBox(height: 8),
-              Row(children: [
-                for (var z = 0; z < 5; z++)
-                  Expanded(
-                    child: Column(children: [
-                      Container(width: 10, height: 10, decoration: BoxDecoration(color: zoneColors[z], shape: BoxShape.circle)),
-                      Text('Z${z + 1}', style: Theme.of(context).textTheme.bodySmall),
-                      Text('${pct[z]}%', style: Theme.of(context).textTheme.titleSmall),
-                    ]),
-                  ),
-              ]),
-              Text('of Max HR $max bpm', style: Theme.of(context).textTheme.bodySmall),
-            ]),
-          );
+          return ZonePercentBar(title: 'Heart rate zones', percents: pct, colors: zoneColors, note: 'of Max HR $max bpm');
         },
       );
+}
+
+/// Time in each zone as one bar split by share, then a legend of each zone ("Z1") with its colour and percent, then [note]. Without
+/// [percents], [title] and [note] alone. The Run page's heart rate and pace zones both draw with it.
+class ZonePercentBar extends StatelessWidget {
+  const ZonePercentBar({super.key, required this.title, this.percents, required this.colors, required this.note});
+
+  final String title, note;
+
+  /// Whole percents per zone, Zone 1 first ([zonePercents]).
+  final List<int>? percents;
+
+  /// One per zone, Zone 1 first.
+  final List<Color> colors;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final pct = percents;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: text.titleMedium),
+        const SizedBox(height: 8),
+        if (pct != null) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Row(children: [
+              for (var z = 0; z < pct.length; z++)
+                if (pct[z] > 0) Expanded(flex: pct[z], child: Container(height: 14, color: colors[z])),
+            ]),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            for (var z = 0; z < pct.length; z++)
+              Expanded(
+                child: Column(children: [
+                  Container(width: 10, height: 10, decoration: BoxDecoration(color: colors[z], shape: BoxShape.circle)),
+                  Text('Z${z + 1}', style: text.bodySmall),
+                  Text('${pct[z]}%', style: text.titleSmall),
+                ]),
+              ),
+          ]),
+        ],
+        Text(note, style: text.bodySmall),
+      ]),
+    );
+  }
 }

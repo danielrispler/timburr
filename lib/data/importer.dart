@@ -7,6 +7,7 @@ import 'cardio.dart';
 import 'catalog.dart';
 import 'db.dart';
 import 'routines.dart';
+import 'run_export.dart';
 
 const _uuid = Uuid();
 
@@ -136,16 +137,25 @@ List<String> validateImport(Object? data) {
       err(p, 'must be an object');
       continue;
     }
-    fields(c, p, {'type', 'date', 'distanceKm', 'durationSec', 'avgHr', 'inclinePct', 'rpe', 'notes'});
+    fields(c, p, {
+      'type', 'date', 'title', 'distanceKm', 'durationSec', 'elapsedSec', 'avgHr', 'maxHr', 'avgCadence', 'elevationGainM', 'calories', 'inclinePct', 'rpe', 'notes',
+      'analysis', // worked out from the track on export; nothing in it is saved
+    });
     if (!cardioTypes.contains(c['type'])) err('$p.type', 'must be one of ${cardioTypes.join(', ')}');
     date(c, p);
     number(c, p, 'distanceKm', positive: true, below: distanceBelow, required: true);
     whole(c, p, 'durationSec', min: 1, required: true);
+    whole(c, p, 'elapsedSec', min: 1);
     whole(c, p, 'avgHr', min: 1);
+    whole(c, p, 'maxHr', min: 1);
+    number(c, p, 'avgCadence', below: 10000);
+    number(c, p, 'elevationGainM', below: 1000000);
+    whole(c, p, 'calories');
     if (c['inclinePct'] != null && (c['inclinePct'] is! num || (c['inclinePct'] as num) < 0 || roundTo(c['inclinePct'] as num, 1) > maxIncline)) {
       err('$p.inclinePct', 'must be a number between 0 and $maxIncline');
     }
     whole(c, p, 'rpe', min: 1, max: 10);
+    str(c, p, 'title');
     str(c, p, 'notes');
   }
   return errors;
@@ -278,7 +288,13 @@ class Importer {
           'started_at': DateTime.parse(c['date'] as String).toLocal(),
           'distance_km': (c['distanceKm'] as num?)?.toDouble(),
           'duration_sec': c['durationSec'],
+          'title': _blank(c['title']),
+          'elapsed_sec': c['elapsedSec'],
           'avg_hr': c['avgHr'],
+          'max_hr': c['maxHr'],
+          'avg_cadence': (c['avgCadence'] as num?)?.toDouble(),
+          'elevation_gain_m': (c['elevationGainM'] as num?)?.toDouble(),
+          'calories': c['calories'],
           'incline_pct': (c['inclinePct'] as num?)?.toDouble(),
           'rpe': c['rpe'],
           'notes': _blank(c['notes']),
@@ -326,7 +342,7 @@ class Importer {
         for (final workout in workouts)
           if (exercises[workout.id]?.values.toList() case final es?)
             {
-              'date': _localMinute(workout.startedAt),
+              'date': localMinute(workout.startedAt),
               'routine': ?routines[workout.routineId],
               'notes': ?workout.notes,
               'exercises': [
@@ -343,24 +359,9 @@ class Importer {
               ],
             },
       ],
-      'cardio': [
-        for (final c in cardio)
-          {
-            'type': c.type,
-            'date': _localMinute(c.startedAt),
-            'distanceKm': ?c.distanceKm,
-            'durationSec': c.durationSec,
-            'avgHr': ?c.avgHr,
-            'inclinePct': ?c.inclinePct,
-            'rpe': ?c.rpe,
-            'notes': ?c.notes,
-          },
-      ],
+      'cardio': await runEntries(_db, cardio),
     });
   }
 }
-
-/// `yyyy-MM-ddTHH:mm` in local time, the v1 date shape.
-String _localMinute(DateTime d) => d.toLocal().toIso8601String().substring(0, 16);
 
 String? _blank(Object? s) => s is String && s.trim().isNotEmpty ? s : null;

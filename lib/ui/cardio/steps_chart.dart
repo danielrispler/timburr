@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../../data/intervals.dart';
 import '../../data/run_summary.dart';
+import 'pace_zones.dart';
 
 /// The Steps chart, like Strava's Laps chart: one bar per Step (or Lap), as wide as it lasted and as tall as its pace (faster is taller).
-/// Reps (and Laps) are strong, the other Steps pale; a Step without distance is a low bar. Tapping a bar sets [selected] to its index, which the
+/// Reps (and Laps) are strong, the other Steps pale, in the colour of their pace zone when the Run has pace zones; a Step without distance is a
+/// low bar. Tapping a bar sets [selected] to its index, which the
 /// Steps table (or the Laps list) highlights, and shows its header ("Rep 3 · 4:36 /km · 172 bpm").
 /// Drawn by hand because the chart package spaces bars evenly.
 class StepsChart extends StatelessWidget {
@@ -72,7 +74,8 @@ class _BarsPainter extends CustomPainter {
       final left = (b.startSec - from) / (to - from) * size.width, right = (b.startSec + b.sec - from) / (to - from) * size.width;
       final rect = Rect.fromLTRB(left, size.height * (1 - share), max(left + 1, right - 1), size.height); // 1 px gap between bars
       final strong = b.kind == null || b.kind == StepKind.rep;
-      canvas.drawRect(rect, Paint()..color = strong ? colors.primary : colors.primary.withValues(alpha: 0.3));
+      final color = b.paceZone == null ? colors.primary : paceZoneColors[b.paceZone! - 1];
+      canvas.drawRect(rect, Paint()..color = strong ? color : color.withValues(alpha: 0.3));
       if (i == selected) {
         canvas.drawRect(rect.deflate(1), Paint()
           ..color = colors.onSurface

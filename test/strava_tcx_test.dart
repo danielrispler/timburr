@@ -4,8 +4,9 @@ import 'package:timburr/data/strava_tcx.dart';
 typedef Pt = (String time, double dist, (double, double)? pos, int? hr);
 
 /// A TCX modelled on Strava's export: laps hold trackpoints, and the distance restarts at 0 in each lap.
-String tcx(List<List<Pt>> laps, {String id = '2026-11-16T18:02:51.354Z'}) {
-  final b = StringBuffer('<?xml version="1.0" encoding="UTF-8"?>\n<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2"><Activities><Activity Sport="Running"><Id>$id</Id>');
+/// [cadence] (per foot, as TCX stores it) goes on every trackpoint, in the TPX extension's `RunCadence`, or in `<Cadence>` when not [tpx].
+String tcx(List<List<Pt>> laps, {String id = '2026-11-16T18:02:51.354Z', int? cadence, bool tpx = true}) {
+  final b = StringBuffer('<?xml version="1.0" encoding="UTF-8"?>\n<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2" xmlns:ns3="http://www.garmin.com/xmlschemas/ActivityExtension/v2"><Activities><Activity Sport="Running"><Id>$id</Id>');
   for (final lap in laps) {
     b.write('<Lap StartTime="${lap.first.$1}"><Track>');
     for (final (time, dist, pos, hr) in lap) {
@@ -13,6 +14,7 @@ String tcx(List<List<Pt>> laps, {String id = '2026-11-16T18:02:51.354Z'}) {
       if (pos != null) b.write('<Position><LatitudeDegrees>${pos.$1}</LatitudeDegrees><LongitudeDegrees>${pos.$2}</LongitudeDegrees></Position><AltitudeMeters>20.5</AltitudeMeters>');
       b.write('<DistanceMeters>$dist</DistanceMeters>');
       if (hr != null) b.write('<HeartRateBpm><Value>$hr.0</Value></HeartRateBpm>');
+      if (cadence != null) b.write(tpx ? '<Extensions><ns3:TPX><ns3:RunCadence>$cadence</ns3:RunCadence></ns3:TPX></Extensions>' : '<Cadence>$cadence</Cadence>');
       b.write('</Trackpoint>');
     }
     b.write('</Track><DistanceMeters>${lap.last.$2}</DistanceMeters><TotalTimeSeconds>600.0</TotalTimeSeconds></Lap>');
@@ -55,6 +57,20 @@ void main() {
     expect(r.track!.time!.last, 129);
   });
 
+  test('each lap after the first starts a Lap mark, at its start on the track clock', () {
+    final r = parseStravaTcx(run, tcx([points(60), points(60, t0: 70), points(30, t0: 130)])).recording!;
+    expect(r.track!.laps, [70, 130]);
+  });
+
+  test("a Lap mark is at the lap's StartTime, even when its first point comes later", () {
+    final xml = tcx([points(60), points(60, t0: 70)]).replaceFirst('StartTime="2026-11-16T18:01:10.000Z"', 'StartTime="2026-11-16T18:01:05.000Z"');
+    expect(parseStravaTcx(run, xml).recording!.track!.laps, [65]);
+  });
+
+  test('a one-lap file has no Lap marks', () {
+    expect(parseStravaTcx(run, tcx([points(60)])).recording!.track!.laps, isNull);
+  });
+
   test('type labels', () {
     String type(String label) => parseStravaTcx('2026-11-16T20_00_00+02_00_PT8M48S_$label.tcx', tcx([points(60)])).recording!.type;
     expect(type('ריצה'), 'run');
@@ -71,6 +87,30 @@ void main() {
     expect(r.track!.altitude!.first, 20.5);
     expect(r.avgHr, 150);
     expect(r.maxHr, 150);
+  });
+
+  test("cadence from the TPX extension is per foot, so the track and the average are doubled to steps per minute", () {
+    final r = parseStravaTcx(run, tcx([points(30, hr: 150), points(30, t0: 30)], cadence: 81)).recording!;
+    expect(r.track!.cadence, everyElement(162));
+    expect(r.track!.cadence, hasLength(60));
+    expect(r.avgCadence, 162);
+  });
+
+  test('plain <Cadence> works too; the average skips points without one and keeps one decimal, like the column', () {
+    final xml = tcx([points(2, t0: 0), points(1, t0: 2)], cadence: 80, tpx: false)
+        .replaceFirst('<Cadence>80</Cadence>', '<Cadence>81</Cadence>')
+        .replaceFirst('<Cadence>80</Cadence>', '<Cadence>0</Cadence>');
+    final r = parseStravaTcx(run, xml).recording!;
+    expect(r.track!.cadence, [162, null, 160]);
+    expect(r.avgCadence, 161);
+    final three = parseStravaTcx(run, tcx([points(3)], cadence: 80, tpx: false).replaceFirst('<Cadence>80</Cadence>', '<Cadence>81</Cadence>')).recording!;
+    expect(three.avgCadence, 160.7); // (162 + 160 + 160) / 3
+  });
+
+  test('a file without cadence has no cadence column and no average', () {
+    final r = parseStravaTcx(run, tcx([points(60, hr: 150)])).recording!;
+    expect(r.track!.cadence, isNull);
+    expect(r.avgCadence, isNull);
   });
 
   test('under 50 points the Run has distance and time but no route', () {

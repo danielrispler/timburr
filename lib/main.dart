@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' show MapboxOptions;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -40,6 +41,7 @@ Future<void> main() async {
     errors.record('platform', e, st);
     return true;
   };
+  if (mapboxPublicToken.isNotEmpty) MapboxOptions.setAccessToken(mapboxPublicToken); // the Replay map; without it the screen says it can't load
   SyncEngine? sync;
   if (supabaseUrl.isNotEmpty) {
     await Supabase.initialize(url: supabaseUrl, publishableKey: supabasePublishableKey);

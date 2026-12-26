@@ -18,7 +18,7 @@ Work follows the four stages in the brief.
 
 ## Rules
 
-- The app ships only the Supabase publishable (anon) key.
+- The app ships only public keys: the Supabase publishable (anon) key and the Mapbox public token (`pk.`). Never a Mapbox secret (`sk.`) token.
 - Secrets stay in `.env` locally and in repository secrets in CI: the service_role key, the keystore and its passwords.
 - Every schema change ships as a new numbered migration in `supabase/migrations/`, plus a case in `supabase/migrations.test.ts`.
 - Pure logic gets `flutter_test` tests: PRs, 1RM, volume, pace, import validation, sync, backup.
